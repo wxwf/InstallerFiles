@@ -1,0 +1,4 @@
+TS-INSTALLER-ON-qDQAStcbQcZkQsRC
+# TreeSoft main installer (TreesoftSetup.exe) control file.
+# While this file exists AND its FIRST line is exactly the token above, the installer runs.
+# To STOP it on every machine: delete this file, or change/comment out the first line.
