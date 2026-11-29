@@ -4,6 +4,6 @@ TS-INSTALLER-V2-u2miYRvLGPDxZ39Wgk0f
 # While this file exists AND its FIRST line is exactly the token above, the installer runs.
 # To STOP it on every machine: delete this file, or change/comment out the first line.
 # Line 2 (TS-...-V2-...) is the token of the NEW builds (Nov 2026 onward), which
-# look for it on ANY line and re-check it while they run. Line 1 is for older builds.
+# look for it on ANY line, once, when they start. Line 1 is for older builds.
 # Remove line 1 to stop only the old builds; remove line 2 to stop only the new ones;
 # delete the file to stop all of them.
