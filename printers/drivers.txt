@@ -1,0 +1,46 @@
+# ============================================================================
+#  printers/drivers.txt  -  THE ONLINE DRIVER LIST for Treesoft Printer Manager
+#  (a copy of this file is kept in the project as lists\github-drivers.txt)
+# ----------------------------------------------------------------------------
+#  Page 2 of the tool reads THIS file - and only this file - when it is first
+#  shown and when "Reload" is pressed. Edit it here on GitHub and Commit; every
+#  PC sees the change at the next Reload (GitHub may take a few minutes).
+#
+#  Two kinds of line. Blank lines and lines starting with # are ignored.
+#
+#  1) A DRIVER you uploaded (page 2, section 1 "Printer drivers"):
+#
+#     driver|<id>|<name shown>|<vendor>|<model>|<https URL>|<notes>|category=<group>|sha256=<hex>
+#
+#     category=  receipt  (also accepted: invoice, pos, thermal)  - طابعات الفواتير
+#                barcode  (also: label, sticker)                  - طابعات الباركود
+#                scale    (also: mizan, balance)                  - موازين
+#                office   (also: laser, a4)                       - طابعات المكتب
+#                any other word becomes a group of its own; empty = Other
+#     sha256=    REQUIRED - without it the line is shown but never downloaded
+#     args=      optional silent switches (/S, /quiet ...). Leave it out and the
+#                vendor's installer simply opens.
+#
+#  2) A DRIVER BACKUP you uploaded as a .zip (page 2, section 2 "Driver backups"):
+#
+#     backup|<id>|<name shown>|<https URL of the .zip>|<taken>|<machine>|<notes>|sha256=<hex>
+#
+#  YOU DO NOT HAVE TO WRITE THESE BY HAND. In the tool, page 2:
+#    "Prepare a driver for GitHub..."      - choose the installer file
+#    "Make a .zip of a backup for GitHub..." - choose a backup folder
+#  Each works out the sha256 and copies the finished line to the clipboard.
+#  Upload the file to the release "test" of this repository, paste the line
+#  below, Commit.
+#
+#  Files go here:  https://github.com/wxwf/InstallerFiles/releases/tag/test
+#  so a URL looks like:
+#     https://github.com/wxwf/InstallerFiles/releases/download/test/<file name>
+#
+#  Examples (remove the # to use one):
+#
+#driver|xprinter-xp80|Xprinter XP-80 - طابعة فواتير|Xprinter|XP-80|https://github.com/wxwf/InstallerFiles/releases/download/test/Xprinter.XP-80.exe|80 mm receipt printer|category=receipt|sha256=REPLACE_WITH_THE_REAL_HASH
+#driver|zebra-gk420|Zebra GK420 - طابعة باركود|Zebra|GK420t|https://github.com/wxwf/InstallerFiles/releases/download/test/zebra.gk420.exe|Barcode / label printer|category=barcode|sha256=REPLACE_WITH_THE_REAL_HASH
+#driver|mizan-scale|Mizan scale - ميزان|Mizan||https://github.com/wxwf/InstallerFiles/releases/download/test/mizan.exe|Label scale driver|category=scale|sha256=REPLACE_WITH_THE_REAL_HASH
+#backup|shop1-2026-11|Backup of SHOP1 - 2026-11-29|https://github.com/wxwf/InstallerFiles/releases/download/test/PrinterBackup_SHOP1.zip|2026-11-29 10:00|SHOP1||sha256=REPLACE_WITH_THE_REAL_HASH
+# ============================================================================
+
