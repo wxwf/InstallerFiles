@@ -25,9 +25,10 @@
 #
 #     backup|<id>|<name shown>|<https URL of the .zip>|<taken>|<machine>|<notes>|sha256=<hex>
 #
-#  YOU DO NOT HAVE TO WRITE THESE BY HAND. In the tool, page 2:
-#    "Prepare a driver for GitHub..."      - choose the installer file
-#    "Make a .zip of a backup for GitHub..." - choose a backup folder
+#  YOU DO NOT HAVE TO WRITE THESE BY HAND. In the project folder (never in
+#  the tool, the users never see this list or its address):
+#    tools\make-list-line.ps1 -File <installer> -Name "..." -Category receipt
+#    tools\make-list-line.ps1 -BackupFolder <a backup folder from page 1>
 #  Each works out the sha256 and copies the finished line to the clipboard.
 #  Upload the file to the release "test" of this repository, paste the line
 #  below, Commit.
