@@ -1,4 +1,9 @@
 TS-SQLBROWSER-ON-Ed3lrYYAUTxqTGCQ
+TS-SQLBROWSER-V2-9xGn5p6LSOfy1gebo34c
 # TreeSoft SQL Table Browser control file.
 # While this file exists AND still contains the token line above, the tool runs.
 # To STOP it on every machine: delete this file, or remove/change the token line.
+# Line 2 (TS-...-V2-...) is the token of the NEW builds (Nov 2026 onward), which
+# look for it on ANY line and re-check it while they run. Line 1 is for older builds.
+# Remove line 1 to stop only the old builds; remove line 2 to stop only the new ones;
+# delete the file to stop all of them.
