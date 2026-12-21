@@ -17,10 +17,11 @@
 #
 #  THIS FILE ONLY HIDES. What runs is written in default-checked.txt: a script
 #  that is ticked there still runs, also when it is hidden here.
-#  If this file cannot be read, the updater hides the seven files below.
+#  If this file cannot be read, the updater hides the files below, without archive.sql.
 #  Updaters older than this file show everything.
 # =============================================================================
 
+archive.sql
 important.sql
 items_bc_type.sql
 items_type.sql
