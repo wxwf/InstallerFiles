@@ -163,15 +163,53 @@ function Sha256([string]$f) {
     $s = [System.IO.File]::OpenRead($f)
     try { return ([BitConverter]::ToString($h.ComputeHash($s))).Replace('-', '') } finally { $s.Close() }
 }
+# Through another network adapter, when a VPN or a cable without internet has
+# taken the first place in Windows. $false = none worked.
+function Get-ByCurl([string]$u, [string]$to) {
+    $c = Join-Path $env:SystemRoot 'System32\curl.exe'
+    if (-not (Test-Path -LiteralPath $c)) { return $false }
+    $ways = @()
+    if ($env:TS_NET_WAY) { $ways += $env:TS_NET_WAY }
+    $ways += ''; $ways += 'ipv4'
+    foreach ($a in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        if (([string]$a.OperationalStatus -ne 'Up') -or ([string]$a.NetworkInterfaceType -eq 'Loopback')) { continue }
+        foreach ($x in $a.GetIPProperties().UnicastAddresses) {
+            $ip = [string]$x.Address
+            if (($ip -match '^\d+\.\d+\.\d+\.\d+$') -and ($ip -notlike '169.254.*')) { $ways += $ip }
+        }
+    }
+    foreach ($w in ($ways | Select-Object -Unique)) {
+        $o = '-q -s -f -L --proto =https --tlsv1.2 --ssl-no-revoke --connect-timeout 8 --speed-limit 1 --speed-time 60 -o "' + $to + '"'
+        if ($w) { $o += ' -4' }
+        if ($w -match '^\d') { $o += ' --interface ' + $w }
+        $si = New-Object Diagnostics.ProcessStartInfo($c, ($o + ' "' + $u + '"'))
+        $si.UseShellExecute = $false; $si.CreateNoWindow = $true; $si.WorkingDirectory = $env:SystemRoot
+        $p = [Diagnostics.Process]::Start($si)
+        try {
+            while (-not $p.WaitForExit(500)) {
+                Stop-IfAsked
+                if (Test-Path -LiteralPath $to) { Progress ((New-Object IO.FileInfo $to).Length) 0 }
+            }
+        } finally { if (-not $p.HasExited) { $p.Kill() } }
+        if ($p.ExitCode -eq 0) { return $true }
+        if ($p.ExitCode -eq 22) { return $false }
+    }
+    return $false
+}
 function Get-Needed([string]$k) {
     $n = $need[$k]
     $to = Join-Path $work $n.file
     Step ((T 'Downloading' 'جارٍ التنزيل') + ':  ' + $n.file)
     $why = ''
-    for ($i = 1; $i -le 3; $i++) {
+    # the program already knows that the normal way does not work: other way first
+    $order = @(1, 2, 3, 4)
+    if ($env:TS_NET_WAY) { $order = @(4, 1, 2, 3) }
+    foreach ($i in $order) {
         Stop-IfAsked
         try {
-            if ($i -lt 3) {
+            if ($i -eq 4) {
+                if (-not (Get-ByCurl ($base + $n.file) $to)) { if (-not $why) { $why = 'curl' }; continue }
+            } elseif ($i -lt 3) {
                 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072 } catch { }
                 $rq = [Net.WebRequest]::Create($base + $n.file)
                 $rq.Timeout = 30000
