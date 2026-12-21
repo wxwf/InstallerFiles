@@ -1,15 +1,18 @@
 #@ID: grd-setup
 #@API: 1
 #@TITLE: Prepare GRD (stock count) | تجهيز GRD (الجرد)
-#@NOTE: Installs what GRD needs (.NET 3.5 and Visual FoxPro, only when missing), makes a GRD folder for the company and year you choose, writes its ServerSetting and puts its shortcut on the desktop. The databases are not changed. Needs internet. | يثبت ما يحتاجه GRD (‏.NET 3.5 و Visual FoxPro إن لم يكونا موجودين) وينشئ مجلد GRD للشركة والسنة المختارة ويكتب ملف ServerSetting ويضع الاختصار على سطح المكتب. لا تتغير قواعد البيانات. يحتاج إنترنت.
+#@NOTE: Installs what GRD needs (only when missing), makes its folder for the company and year you choose, and a desktop shortcut. Also sets Windows to the Arabic region and dd-MM-yyyy. The databases are not changed. Needs internet. | يثبت ما يحتاجه GRD إن لم يكن موجوداً، وينشئ مجلده للشركة والسنة المختارة واختصاراً على سطح المكتب، ويضبط ويندوز على المنطقة العربية وتنسيق التاريخ. لا تتغير قواعد البيانات. يحتاج إنترنت.
 #@BUTTON: Prepare GRD | تجهيز GRD
 #@FIELD: comp | list | Company | الشركة | | refresh
 #@FIELD: year | list | Year | السنة | |
 #@FIELD: dest | folder | Put the GRD folder in | مكان مجلد GRD | |
+#@FIELD: land | choice | Arabic region of Windows | المنطقة العربية لويندوز | | | 0401=Saudi Arabia~السعودية ; 0C01=Egypt~مصر ; 3801=United Arab Emirates~الإمارات ; 3401=Kuwait~الكويت ; 4001=Qatar~قطر ; 3C01=Bahrain~البحرين ; 2001=Oman~عمان ; 2401=Yemen~اليمن ; 2C01=Jordan~الأردن ; 3001=Lebanon~لبنان ; 2801=Syria~سوريا ; 0801=Iraq~العراق ; 1001=Libya~ليبيا ; 1C01=Tunisia~تونس ; 1401=Algeria~الجزائر ; 1801=Morocco~المغرب
 #@GROUP: What to do | المطلوب
 #@FIELD: net | check | Install .NET Framework 3.5 if it is missing | تثبيت ‎.NET Framework 3.5 إن لم يكن موجوداً | 1 |
 #@FIELD: vfp | check | Install Visual FoxPro (VFP) if it is missing | تثبيت Visual FoxPro (VFP) إن لم يكن موجوداً | 1 |
 #@FIELD: link | check | Shortcut on the desktop | اختصار على سطح المكتب | 1 |
+#@FIELD: region | check | Set Windows to the Arabic region | ضبط ويندوز على المنطقة العربية | 1 |
+#@FIELD: dfmt | check | Date format dd-MM-yyyy | تنسيق التاريخ dd-MM-yyyy | 1 |
 #@END
 
 # =============================================================================
@@ -50,6 +53,86 @@ function Has-SmartControl {
     try { return ((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -ErrorAction Stop).VerifiedAndReputablePolicyState -eq 1) } catch { return $false }
 }
 $sacText = T 'Windows "Smart App Control" is on and can block GRD and Visual FoxPro, which are old programs without a signature. See Windows Security > App & browser control.' 'ميزة Smart App Control في ويندوز مفعلة وقد تمنع GRD و Visual FoxPro لأنهما برنامجان قديمان بلا توقيع. انظر أمان Windows ثم التحكم في التطبيقات والمتصفح.'
+
+# =============================================================================
+#  WINDOWS SETTINGS - the same two as in the main installer:
+#    Arabic region   what its locale_fix.exe does: the language for programs that
+#                    are not Unicode (GRD is one). For the whole PC, and Windows
+#                    uses it only after a restart.
+#    Date format     what its datetime-format.ps1 does: dd-MM-yyyy, the Gregorian
+#                    calendar and 0-9 digits. For this Windows user, at once.
+#  A value that is already right is not written again.
+# =============================================================================
+$nlsKey = 'SYSTEM\CurrentControlSet\Control\Nls'
+$intlKey = 'Control Panel\International'
+$arabic = @(@('CodePage', 'ACP', '1256'), @('CodePage', 'OEMCP', '720'), @('CodePage', 'MACCP', '10004'))
+$lands = '0401', '0C01', '3801', '3401', '4001', '3C01', '2001', '2401', '2C01', '3001', '2801', '0801', '1001', '1C01', '1401', '1801'
+# calendar 2 = Gregorian (English); 1 is not in the list of an Arabic Windows
+$intl = @(@('NumShape', '1'), @('iCalendarType', '2'), @('sShortDate', 'dd-MM-yyyy'), @('sDate', '-'), @('iDate', '1'))
+
+function Get-Reg($root, [string]$key, [string]$name) {
+    $k = $root.OpenSubKey($key)
+    if (-not $k) { return '' }
+    try { return ([string]$k.GetValue($name)).Trim() } finally { $k.Close() }
+}
+# $true = written. The old value goes to the report, so it can be put back by hand.
+function Set-Reg($root, [string]$key, [string]$name, [string]$value) {
+    $old = Get-Reg $root $key $name
+    if ($old -eq $value) { return $false }
+    $k = $root.OpenSubKey($key, $true)
+    if (-not $k) { throw ($key + ' ?') }
+    try { $k.SetValue($name, $value, [Microsoft.Win32.RegistryValueKind]::String) } finally { $k.Close() }
+    if ((Get-Reg $root $key $name) -ne $value) { throw ($key + '\' + $name + ' ?') }
+    Info ('    ' + $(if ($name) { $name } else { 'Locale' }) + ':  ' + $(if ($old) { $old } else { '-' }) + '  >  ' + $value)
+    return $true
+}
+$HKLM = [Microsoft.Win32.Registry]::LocalMachine
+$HKCU = [Microsoft.Win32.Registry]::CurrentUser
+
+# the Arabic country Windows is set to now, '' = not (completely) Arabic
+function Get-Land {
+    foreach ($a in $arabic) { if ((Get-Reg $HKLM ($nlsKey + '\' + $a[0]) $a[1]) -ne $a[2]) { return '' } }
+    $l = (Get-Reg $HKLM ($nlsKey + '\Language') 'Default').ToUpper()
+    if ($lands -contains $l) { return $l }
+    return ''
+}
+function Set-Land([string]$l) {
+    foreach ($a in $arabic) { [void](Set-Reg $HKLM ($nlsKey + '\' + $a[0]) $a[1] $a[2]) }
+    [void](Set-Reg $HKLM ($nlsKey + '\Language') 'Default' $l)
+    [void](Set-Reg $HKLM ($nlsKey + '\Locale') '' ('0000' + $l))
+}
+function Test-DateFormat {
+    foreach ($a in $intl) { if ((Get-Reg $HKCU $intlKey $a[0]) -ne $a[1]) { return $false } }
+    return $true
+}
+function Set-DateFormat {
+    foreach ($a in $intl) { [void](Set-Reg $HKCU $intlKey $a[0] $a[1]) }
+    # tell Windows and the open programs, so that nobody has to sign out. The
+    # values above are what counts: a failure here is not an error.
+    try {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class TsIntl
+{
+    [DllImport("kernel32.dll")]
+    public static extern int GetUserDefaultLCID();
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    public static extern int SetLocaleInfoW(int Locale, int LCType, string lpLCData);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageTimeoutW(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+}
+'@
+        $lcid = [TsIntl]::GetUserDefaultLCID()
+        [void][TsIntl]::SetLocaleInfoW($lcid, 0x1014, '1')
+        [void][TsIntl]::SetLocaleInfoW($lcid, 0x1009, '2')
+        [void][TsIntl]::SetLocaleInfoW($lcid, 0x001F, 'dd-MM-yyyy')
+        # a new calendar can make Windows change the pattern again
+        foreach ($a in $intl) { [void](Set-Reg $HKCU $intlKey $a[0] $a[1]) }
+        $o = [IntPtr]::Zero
+        [void][TsIntl]::SendMessageTimeoutW([IntPtr]0xFFFF, 0x001A, [IntPtr]::Zero, 'intl', 2, 5000, [ref]$o)
+    } catch { }
+}
 
 # every TreeSoft or GRD folder on this PC that has a ServerSetting.txt with a
 # login; the ones made for this SQL Server first
@@ -113,8 +196,15 @@ if ($Phase -eq 'Init') {
         else { $d = [string](@([System.IO.DriveInfo]::GetDrives() | Where-Object { ($_.DriveType -eq 'Fixed') -and $_.IsReady })[-1].Name) }
         Set-Field 'dest' $d
     }
+    if (-not $V['land']) {
+        $l = Get-Land
+        if (-not $l) { $l = $lands[0] }
+        Set-Field 'land' $l
+    }
     if (Has-Net35) { Info (T '.NET Framework 3.5: installed' 'مثبت') } else { Info (T '.NET Framework 3.5: MISSING' 'غير مثبت') }
     if (Has-Vfp) { Info (T 'Visual FoxPro: installed' 'مثبت') } else { Info (T 'Visual FoxPro: MISSING' 'غير مثبت') }
+    if (Get-Land) { Info (T 'Arabic region: already set' 'المنطقة العربية مضبوطة') } else { Info (T 'Arabic region: NOT set' 'المنطقة العربية غير مضبوطة') }
+    if (Test-DateFormat) { Info (T 'Date format dd-MM-yyyy: already set' 'تنسيق التاريخ مضبوط') } else { Info (T 'Date format dd-MM-yyyy: NOT set' 'تنسيق التاريخ غير مضبوط') }
     return
 }
 
@@ -139,6 +229,11 @@ $doVfp = (-not (Has-Vfp))
 if ($doNet -and ($V['net'] -ne '1')) { Stop-Bad (T '.NET Framework 3.5 is missing and GRD cannot start without it. Tick it.' 'غير مثبت، ولا يعمل GRD بدونه. ضع علامة أمامه.') }
 if ($doVfp -and ($V['vfp'] -ne '1')) { Stop-Bad (T 'Visual FoxPro is missing and GRD cannot start without it. Tick it.' 'غير مثبت، ولا يعمل GRD بدونه. ضع علامة أمامه.') }
 
+$land = ([string]$V['land']).Trim().ToUpper()
+if (($V['region'] -eq '1') -and ($lands -notcontains $land)) { Stop-Bad (T 'Choose the Arabic region.' 'اختر المنطقة العربية.') }
+$doLand = ($V['region'] -eq '1') -and ((Get-Land) -ne $land)
+$doDate = ($V['dfmt'] -eq '1') -and (-not (Test-DateFormat))
+
 # THE LOGIN GRD WILL USE: the one typed in this program, otherwise (Windows
 # login) the one a TreeSoft folder on this PC already works with
 $sets = @(Get-Settings)
@@ -152,6 +247,8 @@ if ($doVfp) { Plan (T 'Install:  Visual FoxPro runtime' 'تثبيت') }
 Plan (T ('New folder:  ' + $dir) 'مجلد جديد')
 Plan (T ('ServerSetting:  ' + $env:TSC_SERVER + '  /  ' + $db) 'الإعدادات')
 if ($V['link'] -eq '1') { Plan (T ('Desktop shortcut:  ' + $name) 'اختصار سطح المكتب') }
+if ($doLand) { Plan (T 'Windows:  Arabic region (works after a restart)' 'ضبط المنطقة العربية، وتعمل بعد إعادة التشغيل') }
+if ($doDate) { Plan (T 'Windows:  date format dd-MM-yyyy' 'ضبط تنسيق التاريخ') }
 if ($Phase -ne 'Run') { return }
 
 # ------------------------------------------------------------------------ RUN
@@ -419,7 +516,20 @@ if ($V['link'] -eq '1') {
         Info ('    ' + $k)
     } catch { Warn ((T 'The shortcut could not be made:' 'تعذر إنشاء الاختصار:') + ' ' + $_.Exception.GetBaseException().Message) }
 }
+# GRD is complete: a problem with these two is a warning, not a failure
+if ($doLand) {
+    Step (T 'Windows: Arabic region' 'ضبط المنطقة العربية')
+    try { Set-Land $land } catch { Warn ((T 'The Arabic region could not be set:' 'تعذر ضبط المنطقة العربية:') + ' ' + $_.Exception.GetBaseException().Message) }
+}
+if ($doDate) {
+    Step (T 'Windows: date format dd-MM-yyyy' 'ضبط تنسيق التاريخ')
+    try { Set-DateFormat } catch { Warn ((T 'The date format could not be set:' 'تعذر ضبط تنسيق التاريخ:') + ' ' + $_.Exception.GetBaseException().Message) }
+}
+# set, but Windows still works with the old one: it was not restarted since
+$waits = ($V['region'] -eq '1') -and (Get-Land) -and ([System.Text.Encoding]::Default.CodePage -ne 1256)
+
 Good ((T 'Done. GRD is ready' 'تم. برنامج GRD جاهز') + ':  ' + $dir)
 Info (T 'Open it and update the items first: it starts with an empty item list.' 'افتحه وحدّث الأصناف أولاً، فقائمة الأصناف تبدأ فارغة.')
 if ($restart) { Warn (T 'Windows asks for a restart to finish the installation. Restart before opening GRD.' 'يطلب ويندوز إعادة التشغيل لإكمال التثبيت. أعد التشغيل قبل فتح GRD.') }
+elseif ($waits) { Warn (T 'Arabic names show correctly in GRD only after Windows is restarted. Restart when it suits you.' 'تظهر الأسماء العربية في GRD بشكل صحيح بعد إعادة تشغيل ويندوز. أعد التشغيل في الوقت المناسب لك.') }
 #@EOF
