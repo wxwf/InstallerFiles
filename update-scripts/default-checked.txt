@@ -1,0 +1,23 @@
+# =============================================================================
+#  TREESOFT-DEFAULT-SCRIPTS         (keep this line - the updater looks for it)
+# =============================================================================
+#  The scripts that are TICKED BY DEFAULT in TreesoftUpdate.
+#  They are what every update runs, also when nobody opens "Advanced", and
+#  also when the main installer starts the updater by itself.
+#
+#  One script per line. Lines starting with # are ignored.
+#
+#      scripts\*            every file of the Treesoft "scripts" folder
+#      scripts\25.txt       one file of that folder
+#      script_update.sql    a .sql file of the Treesoft folder
+#      a title              a script of the other file (scripts.sql), written
+#                           exactly like its --#TITLE line
+#
+#  The order of the lines does not matter (see scripts.sql for the order).
+#  If this file cannot be read, or has no script in it, the updater uses:
+#  scripts\*  +  script_update.sql  +  WAC_Install.sql
+# =============================================================================
+
+scripts\*
+script_update.sql
+WAC_Install.sql
