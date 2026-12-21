@@ -1,7 +1,7 @@
 # =============================================================================
 #  SQL Manager  -  SHORTCUTS
 # =============================================================================
-#  The "Shortcuts" button on the first page reads THIS file from GitHub every
+#  The "Special shortcuts" button on the first page reads THIS file from GitHub every
 #  time it is opened, then every .ps1 file named below, in this order.
 #
 #  ADD A SHORTCUT     upload its .ps1 file to this folder and add its name here
@@ -16,4 +16,5 @@
 # =============================================================================
 move-folder.ps1
 new-year.ps1
+grd-setup.ps1
 #EOF

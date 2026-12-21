@@ -1,6 +1,6 @@
 # SQL Manager shortcuts - how to add or change one
 
-The **Shortcuts** button on the first page of SQL Manager reads this folder every
+The **Special shortcuts** button on the first page of SQL Manager reads this folder every
 time it is opened. A new or changed shortcut therefore appears on every PC by
 itself; no new version of the program is needed.
 
@@ -20,6 +20,16 @@ Use `Run-Exe`. With `ProcessStartInfo`, always set `WorkingDirectory` (for examp
 `$env:SystemRoot`): the first SQL Manager with this button starts the script in a
 folder a 64-bit program cannot see, and Windows then answers "The directory name
 is invalid".
+
+## Files a shortcut needs
+
+Setups and folders do not go in the program. Put them in a **release** of this
+repository (Releases > Draft a new release), and let the script download them.
+`grd-setup.ps1` is the example: the `$base` link and the `$need` table hold the
+file names and their SHA-256. After replacing a file, change its `sha` too
+(`Get-FileHash file`), or the shortcut refuses it.
+
+Clean the files first: no server names, passwords or customer tables.
 
 ## Keep it safe
 
