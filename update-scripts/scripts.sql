@@ -7,7 +7,7 @@
 --  TO ADD A SCRIPT: edit this file on GitHub (the pencil icon), add at the end:
 --
 --      --#TITLE: the name shown in the list
---      --#NOTE: one line that explains it (optional)
+--      --#NOTE: one line that explains it (optional) | السطر الثاني بالعربي
 --      --#DB: all            <- where it runs:
 --                               all     = every year database (db01y2025, db01y2026 ...)
 --                               newest  = only the newest year of each company
@@ -27,6 +27,6 @@
 -- =============================================================================
 
 --#TITLE: التكلفه بالطريقة القديمة
---#NOTE: يرجع حساب التكلفة إلى الطريقة القديمة ويعيد حساب تكلفة كل الأصناف في آخر سنة لكل شركة  -  Back to the old cost method; item costs are calculated again
+--#NOTE: Back to the old cost method. Item costs of the newest year are calculated again. | الرجوع إلى طريقة التكلفة القديمة وإعادة حساب تكلفة أصناف آخر سنة.
 --#DB: newest
 exec wac_set_mode 0
