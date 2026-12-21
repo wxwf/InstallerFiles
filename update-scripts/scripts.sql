@@ -12,6 +12,8 @@
 --                               all     = every year database (db01y2025, db01y2026 ...)
 --                               newest  = only the newest year of each company
 --                               dbmstr  = the master database, once
+--                               (all / newest is only the default - it can be
+--                               changed in Advanced and in default-checked.txt)
 --      exec ...              <- the script itself, any length; GO lines are fine
 --
 --  Everything up to the next --#TITLE line belongs to that script.
