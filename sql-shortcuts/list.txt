@@ -1,0 +1,19 @@
+# =============================================================================
+#  SQL Manager  -  SHORTCUTS
+# =============================================================================
+#  The "Shortcuts" button on the first page reads THIS file from GitHub every
+#  time it is opened, then every .ps1 file named below, in this order.
+#
+#  ADD A SHORTCUT     upload its .ps1 file to this folder and add its name here
+#  CHANGE ONE         edit its .ps1 file
+#  HIDE ONE           put a # in front of its name
+#  No new version of the program is needed for any of these.
+#  How a shortcut file is written: HOW-TO.md in this folder.
+#
+#  THIS REPOSITORY IS PUBLIC - never put a password or a customer's data here.
+#  Whoever can change this folder can run commands as administrator on every
+#  PC where a shortcut is used: keep the GitHub account protected (2FA).
+# =============================================================================
+move-folder.ps1
+new-year.ps1
+#EOF
