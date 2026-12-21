@@ -13,6 +13,23 @@
 #      a title              a script of the other file (scripts.sql), written
 #                           exactly like its --#TITLE line
 #
+#  WHICH YEARS (optional) - add it after the name:
+#
+#      script_update.sql | newest     only the newest year of each company
+#      script_update.sql | all        every year
+#
+#      Nothing written = every year; for a script of scripts.sql, what its
+#      --#DB line says. The person can still change it in "Advanced".
+#      dbm*.txt always run on the master database, once.
+#      ONLY updaters that show "every year / newest year" under the Advanced
+#      list understand this. An older one does NOT run a line that has it.
+#
+#  EXCEPTIONS - a line with the exact name wins over scripts\*
+#
+#      scripts\25.txt | newest        this one only on the newest year
+#      - scripts\26.txt               this one is not ticked
+#      - important.sql | newest       not ticked, but newest year when ticked
+#
 #  The order of the lines does not matter (see scripts.sql for the order).
 #  If this file cannot be read, or has no script in it, the updater uses:
 #  scripts\*  +  script_update.sql  +  WAC_Install.sql
