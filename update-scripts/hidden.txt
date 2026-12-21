@@ -1,0 +1,30 @@
+# =============================================================================
+#  TREESOFT-HIDDEN-SCRIPTS          (keep this line - the updater looks for it)
+# =============================================================================
+#  The scripts that the "Advanced" window of TreesoftUpdate does NOT show.
+#  A script that is not named here is shown, so a new one appears by itself.
+#
+#  One script per line. Lines starting with # are ignored.
+#
+#      important.sql        a .sql file of the Treesoft folder
+#      scripts\25.txt       one file of the "scripts" folder
+#      a title              a script of the file scripts.sql, written exactly
+#                           like its --#TITLE line
+#      test*                every name that starts with "test"
+#      - test5.sql          this one is shown, although a line with * hides it
+#
+#  To show a script again, delete its line.
+#
+#  THIS FILE ONLY HIDES. What runs is written in default-checked.txt: a script
+#  that is ticked there still runs, also when it is hidden here.
+#  If this file cannot be read, the updater hides the seven files below.
+#  Updaters older than this file show everything.
+# =============================================================================
+
+important.sql
+items_bc_type.sql
+items_type.sql
+pos_dtl_type.sql
+pos_hdr_type.sql
+trtypes.sql
+units_type.sql
