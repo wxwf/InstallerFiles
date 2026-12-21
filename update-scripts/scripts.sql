@@ -1,0 +1,32 @@
+-- =============================================================================
+--  TREESOFT-UPDATE-SCRIPTS          (keep this line - the updater looks for it)
+-- =============================================================================
+--  The "Advanced" button of TreesoftUpdate lists every script in THIS file,
+--  next to the scripts of the customer's Treesoft folder.
+--
+--  TO ADD A SCRIPT: edit this file on GitHub (the pencil icon), add at the end:
+--
+--      --#TITLE: the name shown in the list
+--      --#NOTE: one line that explains it (optional)
+--      --#DB: all            <- where it runs:
+--                               all     = every year database (db01y2025, db01y2026 ...)
+--                               newest  = only the newest year of each company
+--                               dbmstr  = the master database, once
+--      exec ...              <- the script itself, any length; GO lines are fine
+--
+--  Everything up to the next --#TITLE line belongs to that script.
+--
+--  A script here runs ONLY when it is ticked. Which ones are ticked by default
+--  is written in the other file: default-checked.txt (write the TITLE there).
+--  Order of a run: scripts folder, script_update.sql, other .sql files,
+--  WAC_Install.sql, and then the scripts of this file from top to bottom.
+--
+--  A script that fails is tried again, so write it so that running it twice
+--  does no harm.
+--  THIS REPOSITORY IS PUBLIC - never put a password or a customer's data here.
+-- =============================================================================
+
+--#TITLE: التكلفه بالطريقة القديمة
+--#NOTE: يرجع حساب التكلفة إلى الطريقة القديمة ويعيد حساب تكلفة كل الأصناف في آخر سنة لكل شركة  -  Back to the old cost method; item costs are calculated again
+--#DB: newest
+exec wac_set_mode 0
