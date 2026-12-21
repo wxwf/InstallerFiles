@@ -14,6 +14,13 @@ itself; no new version of the program is needed.
 GitHub can take up to 5 minutes to hand out a changed file. **Reload** in the
 window reads it again.
 
+## Starting other programs
+
+Use `Run-Exe`. With `ProcessStartInfo`, always set `WorkingDirectory` (for example
+`$env:SystemRoot`): the first SQL Manager with this button starts the script in a
+folder a 64-bit program cannot see, and Windows then answers "The directory name
+is invalid".
+
 ## Keep it safe
 
 * The files run **as administrator** on every PC where a shortcut is used. Whoever

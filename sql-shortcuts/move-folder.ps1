@@ -113,9 +113,33 @@ foreach ($f in $files) { $bytes += $f.Length }
 $need = [long]($bytes * 1.05) + 200MB
 if ($drv.AvailableFreeSpace -lt $need) { Stop-Bad ((T 'Not enough free space on' 'المساحة الحرة لا تكفي على') + ' ' + $drv.Name + '  ' + [string][int]($need / 1MB) + ' MB / ' + [string][int]($drv.AvailableFreeSpace / 1MB) + ' MB') }
 
+# THIS PROGRAM MAY ITSELF BE INSIDE THE FOLDER (many keep SQL Manager next to
+# TreeSoft). Its own processes are never closed, and they do not stop the move:
+# the folder is copied, not moved. Only the RENAME of the old folder has to wait
+# until the program is closed - see Rename-Later.
+# Its processes: the parent of this one (SqlTableManager.tmp, in TEMP) and the
+# .exe of the same name that started it.
+function Get-Own {
+    $o = @()
+    try {
+        $me = Get-WmiObject Win32_Process -Filter ('ProcessId=' + $PID)
+        $host1 = Get-WmiObject Win32_Process -Filter ('ProcessId=' + $me.ParentProcessId)
+        if ($host1) {
+            $o += $host1
+            $up = Get-WmiObject Win32_Process -Filter ('ProcessId=' + $host1.ParentProcessId)
+            if ($up -and ([System.IO.Path]::GetFileNameWithoutExtension($up.Name) -eq [System.IO.Path]::GetFileNameWithoutExtension($host1.Name))) { $o += $up }
+        }
+    } catch { }
+    return $o
+}
+$own = @(Get-Own)
+$ownIds = @($PID) + @($own | ForEach-Object { [int]$_.ProcessId })
+$inside = (@($own | Where-Object { $_.ExecutablePath -and (Is-Under $_.ExecutablePath $src) }).Count -gt 0)
+
 function Get-Running {
     $o = @()
     foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
+        if ($ownIds -contains $p.Id) { continue }
         $pp = ''
         try { $pp = [string]$p.Path } catch { }
         if ($pp -and (Is-Under $pp $src)) { $o += $p }
@@ -134,6 +158,7 @@ Plan (T ('From:  ' + $src) 'من')
 Plan (T ('To:  ' + $new + '   (' + $files.Count + ' files, ' + [string][int]($bytes / 1MB) + ' MB)') 'إلى')
 Plan (T ('Databases detached, then attached again with the same names:  ' + ($dbs -join ', ')) 'قواعد تُفصل ثم تُرفق بنفس الأسماء')
 Plan (T ('The old folder is kept as:  ' + $old) 'يبقى المجلد القديم باسم')
+if ($inside) { Plan (T 'SQL Manager itself runs from this folder. That is fine: the old folder is renamed when you close SQL Manager.' 'مدير SQL نفسه يعمل من هذا المجلد. لا مشكلة: ستُعاد تسمية المجلد القديم عند إغلاق مدير SQL.') }
 if (@($who).Count -gt 0) { Plan (T ('Connected now and WILL BE DISCONNECTED:  ' + (@($who | ForEach-Object { ([string]$_.h).Trim() } | Sort-Object -Unique) -join ', ')) 'متصلون الآن وسيُقطع اتصالهم') }
 if ($run.Count -gt 0) { Plan (T ('Programs that will be closed:  ' + (@($run | ForEach-Object { $_.ProcessName } | Sort-Object -Unique) -join ', ')) 'برامج سيتم إغلاقها') }
 
@@ -214,6 +239,7 @@ try {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = Join-Path $env:SystemRoot 'System32\robocopy.exe'
     $psi.Arguments = '"' + $src + '" "' + $new + '" /E /COPY:DATS /DCOPY:T /XJ /R:3 /W:2 /MT:8 /NFL /NDL /NP /NJH /NJS'
+    $psi.WorkingDirectory = $env:SystemRoot   # the inherited one may not exist, see HOW-TO
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $rc = [System.Diagnostics.Process]::Start($psi)
@@ -280,13 +306,44 @@ try {
     Stop-Bad ($why.Message + '   ' + (T 'The folder was NOT moved.' 'لم يُنقل المجلد.'))
 }
 
+# A hidden helper that waits until this program is closed and renames then. It
+# only ever renames: never deletes, never onto an existing name, and only while
+# the new folder is there. The paths go through the environment, not the command.
+function Rename-Later {
+    $cmd = '$ErrorActionPreference=''Stop''; foreach($i in $env:SM_PIDS.Split('','')){ try{ (Get-Process -Id ([int]$i)).WaitForExit() }catch{} };' +
+        ' for($n=0;$n -lt 90;$n++){ if(-not (Test-Path -LiteralPath $env:SM_FROM) -or -not (Test-Path -LiteralPath $env:SM_NEW)){ exit };' +
+        ' $t=$env:SM_TO; for($k=2;Test-Path -LiteralPath $t;$k++){ $t=$env:SM_TO+'' ''+$k };' +
+        ' try{ [IO.Directory]::Move($env:SM_FROM,$t); exit }catch{ Start-Sleep -Seconds 2 } }'
+    $q = New-Object System.Diagnostics.ProcessStartInfo
+    $q.FileName = Join-Path $PSHOME 'powershell.exe'
+    $q.Arguments = '-NoProfile -WindowStyle Hidden -Command "' + $cmd + '"'
+    $q.WorkingDirectory = $env:SystemRoot
+    $q.UseShellExecute = $false
+    $q.CreateNoWindow = $true
+    $q.EnvironmentVariables['SM_PIDS'] = ($ownIds -join ',')
+    $q.EnvironmentVariables['SM_FROM'] = $src
+    $q.EnvironmentVariables['SM_TO'] = $old
+    $q.EnvironmentVariables['SM_NEW'] = $new
+    foreach ($x in 'TSC_PWD', 'TSC_USER') { if ($q.EnvironmentVariables.ContainsKey($x)) { $q.EnvironmentVariables.Remove($x) } }
+    [void][System.Diagnostics.Process]::Start($q)
+}
+
 Step (T 'Renaming the old folder' 'إعادة تسمية المجلد القديم')
 $okRen = $false
-for ($i = 0; ($i -lt 6) -and (-not $okRen); $i++) {
-    try { [System.IO.Directory]::Move($src, $old); $okRen = $true } catch { Start-Sleep -Seconds 1 }
+# this helper must not stand in the folder itself
+[Environment]::CurrentDirectory = $env:SystemRoot
+if (-not $inside) {
+    for ($i = 0; ($i -lt 6) -and (-not $okRen); $i++) {
+        try { [System.IO.Directory]::Move($src, $old); $okRen = $true } catch { Start-Sleep -Seconds 1 }
+    }
 }
 if ($okRen) { Info ('    ' + $old) }
-else { Warn ((T 'The old folder is still in use, so it kept its name. Close what is open in it and rename it yourself:' 'المجلد القديم ما زال مستخدماً فبقي باسمه. أغلق ما هو مفتوح فيه وأعد تسميته بنفسك:') + ' ' + $src) }
+else {
+    try {
+        Rename-Later
+        Warn (T ('CLOSE SQL MANAGER NOW: the old folder is still in use. It is renamed by itself after closing, to ' + $old + '.  From now on open SQL Manager and TreeSoft from ' + $new) 'أغلق مدير SQL الآن: المجلد القديم ما زال مستخدماً، وستُعاد تسميته تلقائياً بعد الإغلاق. افتح البرامج من المكان الجديد من الآن')
+    } catch { Warn (T ('The old folder is still in use, so it kept its name. Close what is open in it and rename it yourself: ' + $src) 'المجلد القديم ما زال مستخدماً فبقي باسمه. أغلق ما هو مفتوح فيه وأعد تسميته بنفسك') }
+}
 
 foreach ($k in 'HKLM:\SOFTWARE\Treesoft', 'HKLM:\SOFTWARE\Wow6432Node\Treesoft') {
     try {
@@ -298,13 +355,15 @@ foreach ($k in 'HKLM:\SOFTWARE\Treesoft', 'HKLM:\SOFTWARE\Wow6432Node\Treesoft')
 if ($V['links'] -eq '1') {
     Step (T 'Shortcuts' 'الاختصارات')
     $ws = New-Object -ComObject WScript.Shell
-    $places = @(($env:PUBLIC + '\Desktop'), ($env:ProgramData + '\Microsoft\Windows\Start Menu'))
+    # only a shortcut whose program is INSIDE the moved folder is changed: another
+    # TreeSoft on this PC (Treesoft1, Treesoft old ...) keeps its own
+    $places = @([Environment]::GetFolderPath('Desktop'), ($env:PUBLIC + '\Desktop'), ($env:ProgramData + '\Microsoft\Windows\Start Menu'))
     foreach ($u in @(Get-ChildItem -LiteralPath (Split-Path -Parent $env:PUBLIC) -Force -ErrorAction SilentlyContinue | Where-Object { $_.PSIsContainer })) {
         $places += ($u.FullName + '\Desktop'), ($u.FullName + '\OneDrive\Desktop'), ($u.FullName + '\AppData\Roaming\Microsoft\Windows\Start Menu'), ($u.FullName + '\AppData\Roaming\Microsoft\Internet Explorer\Quick Launch')
     }
     $n = 0
     foreach ($p in $places) {
-        if (-not (Test-Path -LiteralPath $p)) { continue }
+        if ((-not $p) -or (-not (Test-Path -LiteralPath $p))) { continue }
         foreach ($l in @(Get-ChildItem -LiteralPath $p -Recurse -Force -Filter '*.lnk' -ErrorAction SilentlyContinue)) {
             try {
                 $s = $ws.CreateShortcut($l.FullName)
