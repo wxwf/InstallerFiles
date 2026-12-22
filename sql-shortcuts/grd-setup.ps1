@@ -4,8 +4,9 @@
 #@NOTE: Installs what GRD needs (only when missing), makes its folder for the company and year you choose, and a desktop shortcut. Also sets Windows to the Arabic region and dd-MM-yyyy. The databases are not changed. Needs internet. | يثبت ما يحتاجه GRD إن لم يكن موجوداً، وينشئ مجلده للشركة والسنة المختارة واختصاراً على سطح المكتب، ويضبط ويندوز على المنطقة العربية وتنسيق التاريخ. لا تتغير قواعد البيانات. يحتاج إنترنت.
 #@BUTTON: Prepare GRD | تجهيز GRD
 #@FIELD: comp | list | Company | الشركة | | refresh
-#@FIELD: year | list | Year | السنة | |
+#@FIELD: year | list | Year | السنة | | refresh
 #@FIELD: dest | folder | Put the GRD folder in | مكان مجلد GRD | |
+#@FIELD: fname | text | Folder name | اسم المجلد | |
 #@FIELD: land | choice | Arabic region of Windows | المنطقة العربية لويندوز | | | 0401=Saudi Arabia~السعودية ; 0C01=Egypt~مصر ; 3801=United Arab Emirates~الإمارات ; 3401=Kuwait~الكويت ; 4001=Qatar~قطر ; 3C01=Bahrain~البحرين ; 2001=Oman~عمان ; 2401=Yemen~اليمن ; 2C01=Jordan~الأردن ; 3001=Lebanon~لبنان ; 2801=Syria~سوريا ; 0801=Iraq~العراق ; 1001=Libya~ليبيا ; 1C01=Tunisia~تونس ; 1401=Algeria~الجزائر ; 1801=Morocco~المغرب
 #@GROUP: What to do | المطلوب
 #@FIELD: net | check | Install .NET Framework 3.5 if it is missing | تثبيت ‎.NET Framework 3.5 إن لم يكن موجوداً | 1 |
@@ -162,33 +163,57 @@ function Get-Settings {
 }
 
 $years = @(SqlRows "SELECT name FROM sys.databases WHERE name LIKE N'db[0-9][0-9]y[0-9][0-9][0-9][0-9]' ORDER BY name" | ForEach-Object { [string]$_.name })
+# THE COMPANIES ARE SHOWN BY NAME (dbmstr.companys), the number only when a
+# company has no name there or two have the same name. $compShow = what the
+# list shows, $compCode[shown] = the company's 2-digit number.
+$compShow = @()
+$compCode = @{}
+$names = @{}
+try {
+    if (SqlVal "SELECT OBJECT_ID(N'dbmstr.dbo.companys')") {
+        foreach ($r in @(SqlRows 'SELECT comp_id, comp_name FROM dbo.companys' 'dbmstr')) { $names[([string]$r.comp_id).Trim()] = ([string]$r.comp_name).Trim() }
+    }
+} catch { }
+foreach ($c in @($years | ForEach-Object { $_.Substring(2, 2) } | Sort-Object -Unique)) {
+    $s = [string]$names[$c]
+    if (-not $s) { $s = $c }
+    if ($compCode.ContainsKey($s)) { $s = $s + ' (' + $c + ')' }
+    $compShow += $s
+    $compCode[$s] = $c
+}
 $comp = ''
-if (([string]$V['comp']) -match '^([0-9][0-9])') { $comp = $matches[1] }
+$v0 = ([string]$V['comp']).Trim()
+if ($compCode.ContainsKey($v0)) { $comp = $compCode[$v0] }
+elseif ($v0 -match '^([0-9][0-9])( |$)') { $comp = $matches[1] }     # a value from an older version
+function Show-Comp([string]$c) { foreach ($s in $compShow) { if ($compCode[$s] -eq $c) { return $s } } ; return $c }
+
+# THE FOLDER NAME: free, but it must be a name Windows accepts
+function Test-FolderName([string]$n) {
+    if ((-not $n) -or ($n.Length -gt 120) -or $n.EndsWith('.')) { return $false }
+    if ($n.IndexOfAny([System.IO.Path]::GetInvalidFileNameChars()) -ge 0) { return $false }
+    if ($n -match '^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\..*)?$') { return $false }
+    return $true
+}
 
 if ($Phase -eq 'Init') {
     if ($years.Count -eq 0) {
         Warn (T 'There is no TreeSoft year on this server (a name like db01y2026).' 'لا توجد سنة تري سوفت على هذا الخادم (اسم مثل db01y2026).')
         return
     }
-    $codes = @($years | ForEach-Object { $_.Substring(2, 2) } | Sort-Object -Unique)
+    $codes = @($compShow | ForEach-Object { $compCode[$_] })
     if ($codes -notcontains $comp) {
         if ($years -contains $WorkDb) { $comp = $WorkDb.Substring(2, 2) } else { $comp = $codes[0] }
     }
-    # the names of the companies, when the master database can be read
-    $names = @{}
-    try {
-        if (SqlVal "SELECT OBJECT_ID(N'dbmstr.dbo.companys')") {
-            foreach ($r in @(SqlRows 'SELECT comp_id, comp_name FROM dbo.companys' 'dbmstr')) { $names[([string]$r.comp_id).Trim()] = ([string]$r.comp_name).Trim() }
-        }
-    } catch { }
-    $show = @($codes | ForEach-Object { if ($names[$_]) { $_ + ' - ' + $names[$_] } else { $_ } })
-    Set-Choices 'comp' $show
-    Set-Field 'comp' ([string](@($show | Where-Object { $_.StartsWith($comp) })[0]))
+    Set-Choices 'comp' $compShow
+    Set-Field 'comp' (Show-Comp $comp)
     $ys = @($years | Where-Object { $_.Substring(2, 2) -eq $comp } | ForEach-Object { $_.Substring(5) } | Sort-Object -Descending)
     Set-Choices 'year' $ys
     $y = [string]$V['year']
     if ($ys -notcontains $y) { if ($WorkDb.StartsWith('db' + $comp + 'y') -and ($years -contains $WorkDb)) { $y = $WorkDb.Substring(5) } else { $y = $ys[0] } }
     Set-Field 'year' $y
+    # the suggested name follows the company and year until another one is typed
+    $fn = ([string]$V['fname']).Trim()
+    if ((-not $fn) -or ($fn -match '^GRD_[0-9][0-9]_[0-9][0-9][0-9][0-9]$')) { Set-Field 'fname' ('GRD_' + $comp + '_' + $y) }
     if (-not $V['dest']) {
         # beside TreeSoft, otherwise the last hard disk
         $s = @(Get-Settings)
@@ -217,8 +242,11 @@ if (-not (SqlVal "SELECT OBJECT_ID(N'dbo.items')" $db)) { Stop-Bad ((T 'This doe
 $dest = ([string]$V['dest']).Trim()
 if (-not $dest) { Stop-Bad (T 'Choose where to put the GRD folder.' 'اختر مكان مجلد GRD.') }
 if ((-not [System.IO.Path]::IsPathRooted($dest)) -or $dest.StartsWith('\\')) { Stop-Bad (T 'Choose a folder on a disk of this computer, not a network folder.' 'اختر مجلداً على قرص هذا الجهاز وليس على الشبكة.') }
+if ($dest -match '^[A-Za-z]:$') { $dest += '\' }      # "E:" alone would mean E:'s current folder
 $dest = [System.IO.Path]::GetFullPath($dest)
-$name = 'GRD_' + $comp + '_' + $year
+$name = ([string]$V['fname']).Trim()
+if (-not $name) { Stop-Bad (T 'Write the name of the GRD folder.' 'اكتب اسم مجلد GRD.') }
+if (-not (Test-FolderName $name)) { Stop-Bad ((T 'Windows does not accept this folder name. Do not use  \ / : * ? " < > |  and do not end it with a dot:' 'لا يقبل ويندوز اسم المجلد هذا. لا تستخدم  \ / : * ? " < > |  ولا تنهه بنقطة:') + ' ' + $name) }
 $dir = Join-Path $dest $name
 if (Test-Path -LiteralPath $dir) { Stop-Bad ((T 'This GRD folder already exists and is never overwritten. Rename or delete it first, or choose another place:' 'مجلد GRD هذا موجود ولا تتم الكتابة فوقه أبداً. أعد تسميته أو احذفه أولاً أو اختر مكاناً آخر:') + ' ' + $dir) }
 $drv = New-Object System.IO.DriveInfo([System.IO.Path]::GetPathRoot($dest))
@@ -245,6 +273,7 @@ if (Has-SmartControl) { Warn $sacText }
 if ($doNet) { Plan (T 'Install:  .NET Framework 3.5 (from Microsoft - this can take 5 to 30 minutes)' 'تثبيت، وقد يستغرق من 5 إلى 30 دقيقة') }
 if ($doVfp) { Plan (T 'Install:  Visual FoxPro runtime' 'تثبيت') }
 Plan (T ('New folder:  ' + $dir) 'مجلد جديد')
+Plan (T ('Company:  ' + (Show-Comp $comp) + '   (' + $db + ')') 'الشركة')
 Plan (T ('ServerSetting:  ' + $env:TSC_SERVER + '  /  ' + $db) 'الإعدادات')
 if ($V['link'] -eq '1') { Plan (T ('Desktop shortcut:  ' + $name) 'اختصار سطح المكتب') }
 if ($doLand) { Plan (T 'Windows:  Arabic region (works after a restart)' 'ضبط المنطقة العربية، وتعمل بعد إعادة التشغيل') }
@@ -276,7 +305,7 @@ function Get-ByCurl([string]$u, [string]$to) {
         }
     }
     foreach ($w in ($ways | Select-Object -Unique)) {
-        $o = '-q -s -f -L --proto =https --tlsv1.2 --ssl-no-revoke --connect-timeout 8 --speed-limit 1 --speed-time 60 -o "' + $to + '"'
+        $o = '-q -s -f -L --proto =https --tlsv1.2 --ssl-no-revoke --connect-timeout 20 --speed-limit 1 --speed-time 60 -o "' + $to + '"'
         if ($w) { $o += ' -4' }
         if ($w -match '^\d') { $o += ' --interface ' + $w }
         $si = New-Object Diagnostics.ProcessStartInfo($c, ($o + ' "' + $u + '"'))
@@ -416,7 +445,8 @@ try {
 
     # ---- the GRD folder: made under another name, renamed when it is complete ----
     Step ((T 'Making the GRD folder' 'إنشاء مجلد GRD') + ':  ' + $dir)
-    [void](New-Item -ItemType Directory -Path $dest -Force)
+    # a drive itself (D:\) always exists, and New-Item refuses to "make" one
+    if (-not (Test-Path -LiteralPath $dest)) { [void](New-Item -ItemType Directory -Path $dest -Force) }
     $stage = $dir + ' preparing'
     for ($i = 2; Test-Path -LiteralPath $stage; $i++) { $stage = $dir + ' preparing ' + $i }
     $gd = Join-Path $work 'grd'
