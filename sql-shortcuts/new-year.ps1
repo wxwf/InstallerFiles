@@ -10,27 +10,57 @@
 #@FIELD: stock | choice | Stock quantities | كميات المخزون | carry | | carry=Quantity on hand becomes the opening quantity~الكمية الحالية تصبح افتتاحية ; zero=Start from zero~البدء من الصفر ; asis=Leave as they are~تركها كما هي
 #@FIELD: serial | choice | Document numbers | أرقام المستندات | restart | | restart=Start again from 1~تبدأ من 1 ; continue=Continue after the old year~تكمل بعد السنة القديمة
 #@GROUP: Delete these from the NEW year (the old year keeps everything) | يُحذف من السنة الجديدة (وتبقى كاملة في القديمة)
-#@FIELD: d_sales | check | Sales invoices and returns | فواتير ومرتجعات المبيعات | 1 |
-#@FIELD: d_purch | check | Purchase invoices and returns | فواتير ومرتجعات المشتريات | 1 |
-#@FIELD: d_pos | check | Point of sale invoices | فواتير نقاط البيع | 1 |
-#@FIELD: d_sto | check | Stock movements, transfers and counts | حركات المخزون والتحويل والجرد | 1 |
-#@FIELD: d_acc | check | Vouchers and journal entries | السندات والقيود | 1 |
-#@FIELD: d_offer | check | Quotations | عروض الأسعار | 1 |
-#@FIELD: d_ttk | check | Item orders (tickets) | طلبات الأصناف | 1 |
-#@FIELD: d_shift | check | Cashier shifts | ورديات الكاشير | 1 |
-#@FIELD: d_misc | check | Notifications, send log and temporary report rows | التنبيهات وسجل الإرسال وبيانات التقارير المؤقتة | 1 |
-#@FIELD: d_hist | check | Change history log | سجل التعديلات | 1 |
-#@FIELD: d_cust | check | CUSTOMERS too (names, ID and tax numbers) | العملاء أيضاً (الأسماء والهويات والأرقام الضريبية) | 0 |
-#@FIELD: d_supp | check | SUPPLIERS too (names and tax numbers) | الموردون أيضاً (الأسماء والأرقام الضريبية) | 0 |
-#@FIELD: d_items | check | ITEMS too (names, barcodes, prices and stock) | الأصناف أيضاً (الأسماء والباركود والأسعار والمخزون) | 0 |
+#@FIELD: d_sales | check | Sales invoices and returns  [sales_hdr, sales_dtl, d_sales_hdr, d_sales_dtl] | فواتير ومرتجعات المبيعات | 1 |
+#@FIELD: d_purch | check | Purchase invoices and returns  [pu_hdr, pu_dtl, d_pu_hdr, d_pu_dtl] | فواتير ومرتجعات المشتريات | 1 |
+#@FIELD: d_pos | check | Point of sale invoices and returns  [pos_hdr, pos_dtl, pos_hdr_r, pos_tafseel, pos_tamin_sdad, d_pos_hdr, d_pos_dtl, r_pos_hdr, r_pos_dtl] | فواتير ومرتجعات نقاط البيع | 1 |
+#@FIELD: d_sto | check | Stock movements, transfers and counts  [sto_hdr, sto_dtl, recv_hdr, recv_dtl] | حركات المخزون والتحويل والجرد | 1 |
+#@FIELD: d_acc | check | Vouchers and journal entries  [acc_hdr, acc_dtl, d_acc_hdr, d_acc_dtl, cost_dtl] | السندات والقيود | 1 |
+#@FIELD: d_offer | check | Quotations  [salofr_hdr, salofr_dtl] | عروض الأسعار | 1 |
+#@FIELD: d_ttk | check | Item orders (tickets)  [ttk_hdr, ttk_dtl] | طلبات الأصناف | 1 |
+#@FIELD: d_shift | check | Cashier shifts  [pos_shifts] | ورديات الكاشير | 1 |
+#@FIELD: d_misc | check | Notifications and temporary report rows  [notify, tbl_rpt] | التنبيهات وبيانات التقارير المؤقتة | 1 |
+#@FIELD: d_hist | check | Change history log  [hist_log, hist_sess] | سجل التعديلات | 1 |
+#@FIELD: d_esend | check | E-invoice send log (ZATCA)  [pos_esend] - better kept | سجل إرسال الفواتير الإلكترونية (هيئة الزكاة) - الأفضل إبقاؤه | 0 |
+#@FIELD: d_cust | check | CUSTOMERS too (names, ID and tax numbers)  [customers] | العملاء أيضاً (الأسماء والهويات والأرقام الضريبية) | 0 |
+#@FIELD: d_supp | check | SUPPLIERS too (names and tax numbers)  [suppliers] | الموردون أيضاً (الأسماء والأرقام الضريبية) | 0 |
+#@FIELD: d_items | check | ITEMS too (names, barcodes, prices and stock)  [items] | الأصناف أيضاً (الأسماء والباركود والأسعار والمخزون) | 0 |
 #@END
 
 # =============================================================================
 #  WHAT IS DELETED - one line per tick, the detail tables before their headers.
 #  A table that an older TreeSoft version does not have is simply skipped.
 #  To add something: a #@FIELD line above and a line here.
-#  pos_hash (the chain of the electronic invoices) is never touched.
+#  pos_hash (the chain of the electronic invoices) is never touched, and
+#  pos_esend (what was sent to ZATCA, with the last counter and hash) only when
+#  its own box is ticked. The NAMES IN BRACKETS in the #@FIELD lines are only
+#  shown: what is deleted is this list - keep the two the same.
+#  A table in dbmstr.tbl_to_copy (TreeSoft's own list of what a new year keeps)
+#  is never emptied, except customers / suppliers / items by their own boxes.
 # =============================================================================
+$names = @{
+    d_sales = 'Sales invoices|المبيعات'; d_purch = 'Purchases|المشتريات'; d_pos = 'Point of sale|نقاط البيع'
+    d_sto = 'Stock movements|حركات المخزون'; d_acc = 'Vouchers and entries|السندات والقيود'; d_offer = 'Quotations|عروض الأسعار'
+    d_ttk = 'Item orders|طلبات الأصناف'; d_shift = 'Cashier shifts|ورديات الكاشير'; d_misc = 'Notifications, reports|التنبيهات والتقارير'
+    d_hist = 'History log|سجل التعديلات'; d_esend = 'E-invoice send log|سجل الفواتير الإلكترونية'; d_cust = 'Customers|العملاء'
+    d_supp = 'Suppliers|الموردون'; d_items = 'Items|الأصناف'
+}
+$order = @('d_sales', 'd_purch', 'd_pos', 'd_sto', 'd_acc', 'd_offer', 'd_ttk', 'd_shift', 'd_misc', 'd_hist', 'd_esend', 'd_cust', 'd_supp', 'd_items')
+# the rows of every table of a database
+function Get-Counts([string]$db) {
+    $c = @{}
+    foreach ($r in (SqlRows 'SELECT t.name, SUM(p.rows) AS n FROM sys.tables t JOIN sys.partitions p ON p.object_id = t.object_id AND p.index_id IN (0, 1) GROUP BY t.name' $db)) { $c[[string]$r.name] = [long]$r.n }
+    return $c
+}
+# one line per box: its tables and how many rows each has in the chosen year
+function Show-Groups([hashtable]$cnt, [string]$prefix) {
+    foreach ($g in $order) {
+        $p = @()
+        foreach ($t in $groups[$g].Split(',')) { if ($cnt.ContainsKey($t)) { $p += ($t + ' ' + $cnt[$t]) } }
+        if ($p.Count -eq 0) { $p = @(T '(not in this version)' '(غير موجود في هذه النسخة)') }
+        $n = $names[$g].Split('|')
+        Info ($prefix + (T $n[0] $n[1]) + ':  ' + ($p -join ', '))
+    }
+}
 $groups = @{
     d_sales = 'sales_dtl,sales_hdr,d_sales_dtl,d_sales_hdr'
     d_purch = 'pu_dtl,pu_hdr,d_pu_dtl,d_pu_hdr'
@@ -40,8 +70,9 @@ $groups = @{
     d_offer = 'salofr_dtl,salofr_hdr'
     d_ttk   = 'ttk_dtl,ttk_hdr'
     d_shift = 'pos_shifts'
-    d_misc  = 'notify,pos_esend,tbl_rpt'
+    d_misc  = 'notify,tbl_rpt'
     d_hist  = 'hist_log,hist_sess'
+    d_esend = 'pos_esend'
     d_cust  = 'customers'
     d_supp  = 'suppliers'
     d_items = 'items'
@@ -83,6 +114,8 @@ if ($Phase -eq 'Init') {
         try { $b = [string](SqlVal "DECLARE @p nvarchar(512); EXEC master.dbo.xp_instance_regread N'HKEY_LOCAL_MACHINE', N'Software\Microsoft\MSSQLServer\MSSQLServer', N'BackupDirectory', @p OUTPUT; SELECT @p") } catch { }
         Set-Field 'bak' $b
     }
+    Info ((T 'Tables of each box, with their rows in' 'جداول كل خيار وعدد صفوفها في') + ' ' + $cur + ':')
+    try { Show-Groups (Get-Counts $cur) '    ' } catch { }
     return
 }
 
@@ -97,6 +130,11 @@ $oldYear = $src.Substring(5)
 if ([int]$year -le [int]$oldYear) { Stop-Bad (T 'The new year must be after the year it is copied from.' 'يجب أن تكون السنة الجديدة بعد السنة المنسوخ منها.') }
 $new = 'db' + $comp + 'y' + $year
 if (SqlVal ('SELECT DB_ID(' + (N $new) + ')')) { Stop-Bad ((T 'This year already exists and is never overwritten:' 'هذه السنة موجودة ولا تتم الكتابة فوقها أبداً:') + ' ' + $new) }
+$like = @(SqlRows ('SELECT name FROM sys.databases WHERE name LIKE ' + (N ($new + '[_]%')) + ' ORDER BY name') | ForEach-Object { [string]$_.name })
+if ($like.Count -gt 0) { Warn ((T 'Other databases carry this year in their name (an earlier try?). They are not touched:' 'قواعد أخرى تحمل هذه السنة في اسمها (محاولة سابقة؟). لن يتم المساس بها:') + ' ' + ($like -join ', ')) }
+$newer = @($years | Where-Object { ($_.Substring(2, 2) -eq $comp) -and ([int]$_.Substring(5) -gt [int]$src.Substring(5)) })
+if ($newer.Count -gt 0) { Warn ((T 'This company has a newer year than the one you copy from. Usually the newest year is copied:' 'لهذه الشركة سنة أحدث من المنسوخ منها. عادةً تُنسخ أحدث سنة:') + ' ' + ($newer -join ', ')) }
+if ([int]$year -gt [int]$src.Substring(5) + 1) { Warn ((T 'The new year is not the year right after' 'السنة الجديدة ليست السنة التالية مباشرة لـ') + ' ' + $src.Substring(5)) }
 $st = [string](SqlVal ('SELECT state_desc FROM sys.databases WHERE name = ' + (N $src)))
 if ($st -ne 'ONLINE') { Stop-Bad ((T 'This database is not ONLINE, repair it first with "Fix SQL problems":' 'هذه القاعدة ليست ONLINE، أصلحها أولاً من "إصلاح مشاكل SQL":') + ' ' + $src + ' (' + $st + ')') }
 if (-not (SqlVal "SELECT OBJECT_ID(N'dbo.accounts')" $src)) { Stop-Bad ((T 'This does not look like a TreeSoft year:' 'لا تبدو هذه قاعدة سنة لتري سوفت:') + ' ' + $src) }
@@ -118,7 +156,26 @@ foreach ($f in $files) {
 }
 if ($Local) {
     $dv = New-Object System.IO.DriveInfo([System.IO.Path]::GetPathRoot([string]$files[0].physical_name))
-    if ($dv.AvailableFreeSpace -lt ($bytes * 1.2 + 200MB)) { Stop-Bad ((T 'Not enough free space on' 'المساحة الحرة لا تكفي على') + ' ' + $dv.Name) }
+    $needData = [long]($bytes * 1.2) + 200MB
+    if ($dv.AvailableFreeSpace -lt $needData) { Stop-Bad ((T 'Not enough free space on' 'المساحة الحرة لا تكفي على') + ' ' + $dv.Name) }
+    # the backup is about as big as the used part of the database
+    $used = [long](SqlVal "SELECT ISNULL(SUM(CAST(FILEPROPERTY(name, 'SpaceUsed') AS bigint)), 0) * 8192 FROM sys.database_files WHERE type = 0" $src)
+    $bv = New-Object System.IO.DriveInfo([System.IO.Path]::GetPathRoot($bak))
+    $needBak = $used + 100MB
+    if ($bv.Name -eq $dv.Name) { $needBak += $needData }
+    if ($bv.IsReady -and ($bv.AvailableFreeSpace -lt $needBak)) { Stop-Bad ((T 'Not enough free space for the backup on' 'المساحة الحرة لا تكفي للنسخة الاحتياطية على') + ' ' + $bv.Name + '  ' + [string][int]($needBak / 1MB) + ' MB / ' + [string][int]($bv.AvailableFreeSpace / 1MB) + ' MB') }
+}
+# FILES OF A DATABASE WITH THE NEW NAME may lie in the data folder: a year that
+# was detached, perhaps with real data. They are never used or written over, and
+# no second set is made beside them - the owner decides what they are first.
+function Server-HasFile([string]$f) {
+    $r = @(SqlRows ('EXEC master.dbo.xp_fileexist ' + (N $f)))
+    return (($r.Count -gt 0) -and ([int]$r[0][0] -eq 1))
+}
+foreach ($d in @($files | ForEach-Object { Split-Path -Parent ([string]$_.physical_name) } | Sort-Object -Unique)) {
+    foreach ($x in @(($new + '.mdf'), ($new + '_log.ldf'), ($new + '.ldf'))) {
+        if (Server-HasFile ($d + '\' + $x)) { Stop-Bad ((T 'A database file with the new name already exists - maybe a detached year with data. Nothing was done. Attach it if it is the real year, otherwise move it away first:' 'يوجد ملف قاعدة بيانات بالاسم الجديد - ربما سنة مفصولة فيها بيانات. لم يتم عمل شيء. أرفقها إن كانت السنة الحقيقية وإلا انقلها أولاً:') + ' ' + $d + '\' + $x) }
+    }
 }
 
 # the dates the new year accepts, from the row of the old year
@@ -140,10 +197,45 @@ if (($row.Count -gt 0) -and ([string]$row[0].yrcode).Trim() -eq $oldYear) {
 
 $kill = New-Object System.Collections.ArrayList
 foreach ($g in ($groups.Keys | Sort-Object)) { if ($V[$g] -eq '1') { foreach ($t in $groups[$g].Split(',')) { if (SqlVal ('SELECT OBJECT_ID(N''dbo.' + $t + ''', N''U'')') $src) { [void]$kill.Add($t) } } } }
+# what TreeSoft itself keeps in a new year is never emptied by mistake
+$keepList = @()
+try { if (SqlVal "SELECT OBJECT_ID(N'dbo.tbl_to_copy')" $mst) { $keepList = @(SqlRows 'SELECT tbl_name FROM dbo.tbl_to_copy' $mst | ForEach-Object { ([string]$_.tbl_name).Trim().ToLower() }) } } catch { }
+foreach ($t in $kill) {
+    if (($keepList -contains $t.ToLower()) -and (@('customers', 'suppliers', 'items') -notcontains $t.ToLower())) { Stop-Bad ((T 'TreeSoft keeps this table in a new year (dbmstr.tbl_to_copy), so it is not emptied:' 'يحتفظ تري سوفت بهذا الجدول في السنة الجديدة (dbmstr.tbl_to_copy) فلا يتم تفريغه:') + ' ' + $t) }
+}
+
+# DOCUMENTS OF THE NEW YEAR ALREADY IN THE OLD ONE stay there only: they are
+# emptied from the new copy with the rest of their box
+$late = @()
+foreach ($d in @(@('sales_hdr', 'invmdate'), @('pu_hdr', 'invmdate'), @('acc_hdr', 'a_mdate'), @('sto_hdr', 'trmdate'), @('salofr_hdr', 'invmdate'), @('ttk_hdr', 'ttmdate'))) {
+    if (SqlVal ('SELECT COL_LENGTH(N''dbo.' + $d[0] + ''', N''' + $d[1] + ''')') $src) {
+        $n = [long](SqlVal ('SELECT COUNT(*) FROM dbo.' + (Q $d[0]) + ' WHERE ' + (Q $d[1]) + ' >= ' + (N $from)) $src)
+        if ($n -gt 0) { $late += ($d[0] + ' ' + $n) }
+    }
+}
+foreach ($d in @('pos_hdr', 'r_pos_hdr')) {
+    if (SqlVal ('SELECT COL_LENGTH(N''dbo.' + $d + ''', N''date'')') $src) {
+        $n = [long](SqlVal ('SELECT COUNT(*) FROM dbo.' + (Q $d) + ' WHERE [date] >= CONVERT(datetime, ' + (N $from) + ', 112)') $src)
+        if ($n -gt 0) { $late += ($d + ' ' + $n) }
+    }
+}
+if ($late.Count -gt 0) { Warn ((T ('The old year already has documents dated ' + $from.Insert(6, '-').Insert(4, '-') + ' or later. They stay ONLY in the old year - move them yourself if they belong to the new one:') ('في السنة القديمة مستندات بتاريخ السنة الجديدة أو بعدها. ستبقى في السنة القديمة فقط - انقلها بنفسك إن كانت تخص السنة الجديدة:')) + ' ' + ($late -join ', ')) }
+
+# e-invoices the old year has not got accepted yet
+if (SqlVal "SELECT COL_LENGTH(N'dbo.pos_esend', N'zatka_status')" $src) {
+    $n = [long](SqlVal 'SELECT COUNT(*) FROM dbo.pos_esend WHERE ISNULL(zatka_status, 0) = 0' $src)
+    if ($n -gt 0) { Warn ((T 'E-invoices in the old year not marked as accepted by ZATCA (pos_esend). Send them from the old year:' 'فواتير إلكترونية في السنة القديمة غير معلمة كمقبولة من الهيئة (pos_esend). أرسلها من السنة القديمة:') + ' ' + $n) }
+}
+
+# who still works in the old year: what they save from now on is not copied
+$who = @(SqlRows ("SELECT DISTINCT ISNULL(s.host_name, N'?') AS h FROM sys.sysprocesses x JOIN sys.dm_exec_sessions s ON s.session_id = x.spid" +
+    " WHERE x.spid <> @@SPID AND x.dbid = DB_ID(" + (N $src) + ") AND ISNULL(s.program_name, N'') NOT LIKE N'SQL Manager%'"))
+if ($who.Count -gt 0) { Warn ((T 'Still connected to the old year - what they save from now on will NOT be in the new year. Ask them to stop until this is finished:' 'ما زالوا متصلين بالسنة القديمة - ما يحفظونه من الآن لن يكون في السنة الجديدة. اطلب منهم التوقف حتى ينتهي هذا:') + ' ' + (@($who | ForEach-Object { ([string]$_.h).Trim() } | Sort-Object -Unique) -join ', ')) }
 
 Plan (T ('Backup:  ' + $src + '  ->  ' + $bak) 'نسخة احتياطية')
 Plan (T ('New database:  ' + $new + '   (' + [string][int]($bytes / 1MB) + ' MB)') 'قاعدة جديدة')
 Plan (T ('Dates the new year accepts:  ' + $from.Insert(6, '-').Insert(4, '-') + '  ..  ' + $to.Insert(6, '-').Insert(4, '-')) 'التواريخ المقبولة في السنة الجديدة')
+Plan (T ('New line in ' + $mst + '.dbo.years:  company ' + $comp + ', year ' + $year + ', 12 monthly periods from ' + $from.Insert(6, '-').Insert(4, '-')) 'سطر جديد في جدول السنوات')
 $cnt = @{}
 foreach ($r in (SqlRows 'SELECT t.name, SUM(p.rows) AS n FROM sys.tables t JOIN sys.partitions p ON p.object_id = t.object_id AND p.index_id IN (0, 1) GROUP BY t.name' $src)) { $cnt[[string]$r.name] = [long]$r.n }
 $parts = @()
@@ -178,10 +270,6 @@ Info ('    ' + $bf)
 Stop-IfAsked
 
 Step ((T 'Creating the new database' 'إنشاء القاعدة الجديدة') + ':  ' + $new)
-function Server-HasFile([string]$f) {
-    $r = @(SqlRows ('EXEC master.dbo.xp_fileexist ' + (N $f)))
-    return (($r.Count -gt 0) -and ([int]$r[0][0] -eq 1))
-}
 $mv = @()
 $i = 0
 $ren = @()
@@ -211,8 +299,11 @@ try {
     # ---- closing balances, by TreeSoft's own rules, before anything is deleted
     [void](Sql 'SET XACT_ABORT ON; BEGIN TRANSACTION' $new)
     $inTran = $true
-    $trg = @(SqlRows "SELECT QUOTENAME(OBJECT_NAME(parent_id)) AS t, QUOTENAME(name) AS g FROM sys.triggers WHERE parent_id > 0 AND is_disabled = 0 AND name LIKE N'trg[_]hist%'" $new)
-    foreach ($x in $trg) { [void](Sql ('DISABLE TRIGGER dbo.' + $x.g + ' ON dbo.' + $x.t) $new) }
+    # EVERY table trigger of the new copy is off while it is prepared, and the same
+    # ones on again at the end: the history triggers would log every deleted row,
+    # and another trigger could change stock or write to another database.
+    $trg = @(SqlRows "SELECT QUOTENAME(OBJECT_SCHEMA_NAME(parent_id)) + N'.' + QUOTENAME(OBJECT_NAME(parent_id)) AS t, QUOTENAME(OBJECT_SCHEMA_NAME(parent_id)) + N'.' + QUOTENAME(name) AS g FROM sys.triggers WHERE parent_class = 1 AND is_disabled = 0" $new)
+    foreach ($x in $trg) { [void](Sql ('DISABLE TRIGGER ' + $x.g + ' ON ' + $x.t) $new) }
 
     if ($V['bal'] -eq 'carry') {
         Step (T 'Working out the closing balances' 'حساب الأرصدة الختامية')
@@ -280,7 +371,7 @@ try {
         if ($jv.Count -gt 0) { [void](Sql ('UPDATE dbo.branchs SET ' + ($jv -join ', ')) $new) }
     }
 
-    foreach ($x in $trg) { [void](Sql ('ENABLE TRIGGER dbo.' + $x.g + ' ON dbo.' + $x.t) $new) }
+    foreach ($x in $trg) { [void](Sql ('ENABLE TRIGGER ' + $x.g + ' ON ' + $x.t) $new) }
 
     # nothing that was not ticked may have lost a row
     foreach ($r in (SqlRows $rowsQ $new)) {
@@ -296,6 +387,10 @@ try {
     Step ((T 'Adding the year to the list of' 'إضافة السنة إلى قائمة') + '  ' + $mst)
     $cols = @(SqlRows "SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.years') AND is_identity = 0 AND is_computed = 0 ORDER BY column_id" $mst | ForEach-Object { [string]$_.name })
     $set = @{ comp_id = (N $comp); yrcode = (N $year); calstart = (N $from); calend = (N $to); update_date = (N (Get-Date -Format 'yyyyMMdd')) }
+    # per01..per12 = the first day of each month of the NEW year (copying them
+    # from the old row would leave the old year's months there)
+    $d0 = [DateTime]::ParseExact($from, 'yyyyMMdd', [System.Globalization.CultureInfo]::InvariantCulture)
+    for ($m = 1; $m -le 12; $m++) { $set['per' + $m.ToString('00')] = N ($d0.AddMonths($m - 1).ToString('yyyyMMdd')) }
     if ($row.Count -gt 0) {
         $srcYr = ([string]$row[0].yrcode).Trim()
         $sel = @($cols | ForEach-Object { if ($set.ContainsKey($_.ToLower())) { $set[$_.ToLower()] } elseif ($_ -eq 'calname') { 'REPLACE(calname, ' + (N $srcYr) + ', ' + (N $year) + ')' } else { Q $_ } })
@@ -305,6 +400,10 @@ try {
         [void](Sql ('INSERT INTO dbo.years (' + (($k | ForEach-Object { Q $_ }) -join ', ') + ') VALUES (' + (($k | ForEach-Object { $set[$_.ToLower()] }) -join ', ') + ')') $mst)
     }
     if ([int](SqlVal ('SELECT COUNT(*) FROM dbo.years WHERE comp_id = ' + (N $comp) + ' AND yrcode = ' + (N $year)) $mst) -ne 1) { Stop-Bad 'years' }
+    try {
+        $yr = @(SqlRows ('SELECT calname, calstart, calend FROM dbo.years WHERE comp_id = ' + (N $comp) + ' AND yrcode = ' + (N $year)) $mst)[0]
+        Info ('    ' + $comp + ' / ' + $year + '   ' + ([string]$yr.calname).Trim() + '   ' + ([string]$yr.calstart).Trim() + ' .. ' + ([string]$yr.calend).Trim())
+    } catch { }
 } catch {
     $why = $_.Exception.GetBaseException()
     $failed = $new + '_failed_' + $stamp
