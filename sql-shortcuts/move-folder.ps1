@@ -70,6 +70,9 @@ if (-not $src) { Stop-Bad (T 'Choose the folder to move.' 'اختر المجلد
 if (-not $destRoot) { Stop-Bad (T 'Choose where to move it.' 'اختر مكان النقل.') }
 if (-not (Test-Path -LiteralPath $src -PathType Container)) { Stop-Bad ((T 'This folder does not exist:' 'هذا المجلد غير موجود:') + ' ' + $src) }
 if (-not [System.IO.Path]::IsPathRooted($destRoot) -or $destRoot.StartsWith('\\')) { Stop-Bad (T 'Choose a folder on a disk of this computer, not a network folder.' 'اختر مجلداً على قرص هذا الجهاز وليس مجلد شبكة.') }
+# "E:" alone means E:'s CURRENT folder to Windows (for C: that is C:\Windows) -
+# the drive itself is meant
+if ($destRoot -match '^[A-Za-z]:$') { $destRoot += '\' }
 $destRoot = [System.IO.Path]::GetFullPath($destRoot)
 $name = Split-Path -Leaf $src
 $parent = Split-Path -Parent $src
@@ -105,6 +108,38 @@ foreach ($f in @(Get-ChildItem -LiteralPath $src -Recurse -Force -ErrorAction Si
     try { $h = [System.IO.File]::Open($f.FullName, 'Open', 'Read', 'None'); $h.Close() }
     catch [System.IO.IOException] { Stop-Bad ((T 'Another SQL Server is using this file. Connect to that server and move the folder from there:' 'خادم SQL آخر يستخدم هذا الملف. اتصل بذلك الخادم وانقل المجلد من هناك:') + ' ' + $f.FullName) }
     catch { }
+}
+# SQL SERVER ITSELF in the folder (its system databases or its program): those
+# files are in use as long as SQL Server runs, the copy would fail half way
+foreach ($r in @(SqlRows 'SELECT physical_name AS f FROM sys.master_files WHERE database_id <= 4')) {
+    if (Is-Under ([string]$r.f) $src) { Stop-Bad ((T 'SQL Server itself keeps its system databases in this folder, so it cannot be moved with this shortcut:' 'يحفظ SQL Server قواعد النظام الخاصة به في هذا المجلد، فلا يمكن نقله بهذا الاختصار:') + ' ' + $r.f) }
+}
+try {
+    foreach ($r in @(SqlRows 'SELECT filename AS f FROM sys.dm_server_services')) {
+        $x = ([string]$r.f).Trim().TrimStart('"')
+        if ($x.IndexOf('"') -gt 0) { $x = $x.Substring(0, $x.IndexOf('"')) }
+        if ($x -and (Is-Under $x $src)) { Stop-Bad ((T 'SQL Server is installed inside this folder, so it cannot be moved with this shortcut:' 'برنامج SQL Server مثبت داخل هذا المجلد، فلا يمكن نقله بهذا الاختصار:') + ' ' + $x) }
+    }
+} catch [System.ApplicationException] { throw } catch { }
+# the default folders of SQL Server pointing into it: they keep the OLD path
+$defs = @()
+foreach ($q in @("SELECT CAST(SERVERPROPERTY('InstanceDefaultDataPath') AS nvarchar(512))", "SELECT CAST(SERVERPROPERTY('InstanceDefaultLogPath') AS nvarchar(512))",
+                 "DECLARE @p nvarchar(512); EXEC master.dbo.xp_instance_regread N'HKEY_LOCAL_MACHINE', N'Software\Microsoft\MSSQLServer\MSSQLServer', N'BackupDirectory', @p OUTPUT; SELECT @p")) {
+    try { $x = [string](SqlVal $q); if ($x -and (Is-Under $x $src)) { $defs += $x.TrimEnd('\') } } catch { }
+}
+
+# A FILE THAT ANOTHER PROGRAM HOLDS OPEN cannot be copied. Looked for before
+# anything is changed, so that the databases are never detached for nothing.
+# The databases of this server in the folder are left out: they are detached first.
+function Find-Locked {
+    $o = @()
+    foreach ($f in @(Get-ChildItem -LiteralPath $src -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer })) {
+        if ($ours.ContainsKey($f.FullName.ToLower())) { continue }
+        try { $h = [System.IO.File]::Open($f.FullName, 'Open', 'Read', 'ReadWrite, Delete'); $h.Close() }
+        catch [System.IO.IOException] { $o += $f.FullName; if ($o.Count -ge 5) { break } }
+        catch { }
+    }
+    return $o
 }
 
 $files = @(Get-ChildItem -LiteralPath $src -Recurse -Force | Where-Object { -not $_.PSIsContainer })
@@ -150,6 +185,11 @@ $run = @(Get-Running)
 if (($run.Count -gt 0) -and ($V['close'] -ne '1')) {
     Stop-Bad ((T 'A program in this folder is open. Save and close it, or tick "Close TreeSoft here":' 'برنامج من هذا المجلد مفتوح. احفظ العمل وأغلقه، أو ضع علامة على "إغلاق تري سوفت":') + ' ' + (@($run | ForEach-Object { $_.ProcessName } | Sort-Object -Unique) -join ', '))
 }
+$lockMsg = T 'Another program holds these files open, so they cannot be copied. Close it (or restart Windows) and try again. Nothing was changed:' 'برنامج آخر يفتح هذه الملفات فلا يمكن نسخها. أغلقه (أو أعد تشغيل ويندوز) وحاول مرة أخرى. لم يتغير شيء:'
+if ($run.Count -eq 0) {
+    $lk = @(Find-Locked)
+    if ($lk.Count -gt 0) { Stop-Bad ($lockMsg + ' ' + ($lk -join ' ; ')) }
+}
 
 $who = SqlRows ("SELECT DISTINCT ISNULL(s.host_name, N'?') AS h, ISNULL(s.program_name, N'') AS p FROM sys.sysprocesses x JOIN sys.dm_exec_sessions s ON s.session_id = x.spid" +
     " WHERE x.spid <> @@SPID AND x.dbid IN (SELECT database_id FROM sys.databases WHERE name IN (" + (($dbs | ForEach-Object { N $_ }) -join ',') + ")) AND s.program_name NOT LIKE N'SQL Manager%'")
@@ -169,6 +209,7 @@ if ($shares.Count -gt 0) { Warn ((T 'This folder is shared on the network. Share
 $svcs = @()
 try { $svcs = @(Get-WmiObject Win32_Service | Where-Object { $_.PathName -and ($_.PathName.ToLower().Contains($src.ToLower() + '\')) } | ForEach-Object { $_.Name }) } catch { }
 if ($svcs.Count -gt 0) { Warn ((T 'A Windows service runs from this folder and must be set to the new place by hand:' 'خدمة ويندوز تعمل من هذا المجلد ويجب ضبطها يدوياً على المكان الجديد:') + ' ' + ($svcs -join ', ')) }
+if ($defs.Count -gt 0) { Warn ((T 'A default folder of SQL Server (new databases or backups) points into this folder and is not changed. Set it to the new place afterwards (SQL Manager or SSMS, server properties):' 'أحد المجلدات الافتراضية لـ SQL Server (للقواعد الجديدة أو النسخ الاحتياطية) يشير إلى هذا المجلد ولن يتغير. اضبطه على المكان الجديد بعد النقل:') + ' ' + (($defs | Sort-Object -Unique) -join ', ')) }
 if ($Phase -ne 'Run') { return }
 
 # ------------------------------------------------------------------------ RUN
@@ -178,6 +219,8 @@ if ($run.Count -gt 0) {
     for ($i = 0; ($i -lt 10) -and (@(Get-Running).Count -gt 0); $i++) { Start-Sleep -Seconds 1 }
     foreach ($p in @(Get-Running)) { try { $p.Kill(); [void]$p.WaitForExit(5000) } catch { } }
     if (@(Get-Running).Count -gt 0) { Stop-Bad (T 'The program could not be closed. Nothing was changed.' 'تعذر إغلاق البرنامج. لم يتغير شيء.') }
+    $lk = @(Find-Locked)
+    if ($lk.Count -gt 0) { Stop-Bad ($lockMsg + ' ' + ($lk -join ' ; ')) }
 }
 Stop-IfAsked
 
@@ -225,6 +268,7 @@ function Exists([string]$d) { return ([int](SqlVal ('SELECT COUNT(*) FROM sys.da
 $detached = New-Object System.Collections.ArrayList
 $attached = New-Object System.Collections.ArrayList
 $moved = $false
+$noAcl = $false
 try {
     Step (T 'Disconnecting everyone and detaching the databases' 'قطع الاتصالات وفصل قواعد البيانات')
     foreach ($d in $dbs) {
@@ -242,25 +286,71 @@ try {
     $psi.WorkingDirectory = $env:SystemRoot   # the inherited one may not exist, see HOW-TO
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
+    # BIG DATA: there is no time limit anywhere - not here, not in SQL Manager,
+    # not on the SQL commands. A slow disk only makes it take longer. The size
+    # of the copy is looked at every 5 s (a folder with many files is costly to
+    # count), and Stop is answered within a second.
     $rc = [System.Diagnostics.Process]::Start($psi)
+    $tick = 0
     while (-not $rc.WaitForExit(1000)) {
         if (Test-Path -LiteralPath ($script:Out + '.cancel')) { try { $rc.Kill(); [void]$rc.WaitForExit(5000) } catch { } ; Stop-IfAsked }
+        $tick++
+        if (($tick % 5) -ne 1) { continue }
         $d0 = [long]0
         foreach ($f in @(Get-ChildItem -LiteralPath $new -Recurse -Force -ErrorAction SilentlyContinue)) { if (-not $f.PSIsContainer) { $d0 += $f.Length } }
         Progress $d0 $bytes
     }
     if ($rc.ExitCode -ge 8) { Stop-Bad ((T 'Windows could not copy every file (robocopy code' 'تعذر على ويندوز نسخ كل الملفات (رمز robocopy') + ' ' + $rc.ExitCode + ')') }
+    # ROBOCOPY'S TRAP: when it may not copy the PERMISSIONS of the folder
+    # (/COPY:S, "ERROR 5 Copying NTFS Security"), it copies nothing at all and
+    # still answers 0 = success. Then once more without the permissions: the
+    # copy takes those of its new place, and SQL Server gets its own below.
+    $miss = 0
+    foreach ($f in @(Get-ChildItem -LiteralPath $src -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer })) {
+        if (-not [System.IO.File]::Exists($new + $f.FullName.Substring($src.Length))) { $miss++ }
+    }
+    if ($miss -gt 0) {
+        Info ((T '    Windows did not let the folder permissions be copied - copying again without them. Files missing:' '    لم يسمح ويندوز بنسخ صلاحيات المجلد - جارٍ النسخ مرة أخرى بدونها. الملفات الناقصة:') + ' ' + $miss)
+        $psi.Arguments = $psi.Arguments.Replace('/COPY:DATS', '/COPY:DAT')
+        $rc = [System.Diagnostics.Process]::Start($psi)
+        while (-not $rc.WaitForExit(1000)) {
+            if (Test-Path -LiteralPath ($script:Out + '.cancel')) { try { $rc.Kill(); [void]$rc.WaitForExit(5000) } catch { } ; Stop-IfAsked }
+        }
+        if ($rc.ExitCode -ge 8) { Stop-Bad ((T 'Windows could not copy every file (robocopy code' 'تعذر على ويندوز نسخ كل الملفات (رمز robocopy') + ' ' + $rc.ExitCode + ')') }
+        $noAcl = $true
+    }
 
+    # every file is there with its size; the database files are read back in
+    # full, both of them, and must be byte for byte the same (SHA-256). A big
+    # database takes a while: the bar moves, and Stop puts everything back.
     Step (T 'Checking every copied file' 'فحص كل ملف منسوخ')
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    function HashOf([string]$f) { $s = [System.IO.File]::Open($f, 'Open', 'Read', 'Read'); try { return [BitConverter]::ToString($sha.ComputeHash($s)) } finally { $s.Close() } }
-    foreach ($f in @(Get-ChildItem -LiteralPath $src -Recurse -Force | Where-Object { -not $_.PSIsContainer })) {
+    $dbBytes = [long]0
+    $srcFiles = @(Get-ChildItem -LiteralPath $src -Recurse -Force | Where-Object { -not $_.PSIsContainer })
+    foreach ($f in $srcFiles) { if (@('.mdf', '.ndf', '.ldf') -contains $f.Extension.ToLower()) { $dbBytes += 2 * $f.Length } }
+    $script:hashed = [long]0
+    $buf = New-Object byte[] (4MB)
+    function HashOf([string]$f) {
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        $s = [System.IO.File]::Open($f, 'Open', 'Read', 'Read')
+        try {
+            $k = 0
+            while (($n = $s.Read($buf, 0, $buf.Length)) -gt 0) {
+                [void]$sha.TransformBlock($buf, 0, $n, $null, 0)
+                $script:hashed += $n
+                $k++
+                if (($k % 16) -eq 0) { Progress $script:hashed $dbBytes; Stop-IfAsked }
+            }
+            [void]$sha.TransformFinalBlock($buf, 0, 0)
+            return [BitConverter]::ToString($sha.Hash)
+        } finally { $s.Close() }
+    }
+    foreach ($f in $srcFiles) {
         $c = $new + $f.FullName.Substring($src.Length)
         if (-not [System.IO.File]::Exists($c)) { Stop-Bad ((T 'Not copied:' 'لم يُنسخ:') + ' ' + $f.FullName) }
         if ((New-Object System.IO.FileInfo($c)).Length -ne $f.Length) { Stop-Bad ((T 'The copy has a different size:' 'حجم النسخة مختلف:') + ' ' + $c) }
         if (@('.mdf', '.ndf', '.ldf') -contains $f.Extension.ToLower()) {
             if ((HashOf $f.FullName) -ne (HashOf $c)) { Stop-Bad ((T 'The copy is not identical:' 'النسخة غير مطابقة:') + ' ' + $c) }
-            Info ('    ' + $f.Name + '  =')
+            Info ('    ' + $f.Name + '  =  (' + [string][math]::Round($f.Length / 1MB) + ' MB)')
         }
     }
     Stop-IfAsked
@@ -379,6 +469,7 @@ if ($V['links'] -eq '1') {
     }
     if ($n -eq 0) { Info (T '    no shortcut pointed at the old folder' 'لا يوجد اختصار يشير إلى المجلد القديم') }
 }
+if ($noAcl) { Warn (T 'The folder permissions could not be copied: the new folder has the normal permissions of its new place. If TreeSoft users on other PCs work in this folder, check that they can still save.' 'تعذر نسخ صلاحيات المجلد: للمجلد الجديد الصلاحيات العادية لمكانه الجديد. إن كان مستخدمو تري سوفت على أجهزة أخرى يعملون في هذا المجلد فتحقق أنهم ما زالوا يستطيعون الحفظ.') }
 Good ((T 'Done. TreeSoft now runs from' 'تم. يعمل تري سوفت الآن من') + '  ' + $new)
 Info (T 'Open TreeSoft and check it. When everything is fine you can delete the "old" folder yourself.' 'افتح تري سوفت وتحقق منه. إذا كان كل شيء سليماً يمكنك حذف المجلد القديم بنفسك.')
 #@EOF
