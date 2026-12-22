@@ -14,6 +14,14 @@ itself; no new version of the program is needed.
 GitHub can take up to 5 minutes to hand out a changed file. **Reload** in the
 window reads it again.
 
+## Names a shortcut must not use
+
+The file runs inside the runner, so a variable at the top of the file can overwrite
+the runner's own. Never use `$cn` (the SQL connection), `$Out`, `$OutDir`, `$enc`,
+`$end`, `$V`, `$Phase`, `$Local`, `$WorkDb` or `$US` for anything else: once `$out`
+held a list, and the result could not be written at all. Inside a `function` any
+name is safe.
+
 ## Starting other programs
 
 Use `Run-Exe`. With `ProcessStartInfo`, always set `WorkingDirectory` (for example
