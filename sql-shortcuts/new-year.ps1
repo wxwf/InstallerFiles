@@ -8,7 +8,8 @@
 #@FIELD: bak | folder | Backup folder (on the server) | مجلد النسخة الاحتياطية (على الخادم) | |
 #@FIELD: bal | choice | Accounts, customers, suppliers | أرصدة الحسابات والعملاء والموردين | carry | | carry=Closing balance becomes the opening balance~الرصيد الختامي يصبح افتتاحياً ; zero=Start from zero~البدء من الصفر ; asis=Leave as they are~تركها كما هي
 #@FIELD: stock | choice | Stock quantities | كميات المخزون | carry | | carry=Quantity on hand becomes the opening quantity~الكمية الحالية تصبح افتتاحية ; zero=Start from zero~البدء من الصفر ; asis=Leave as they are~تركها كما هي
-#@FIELD: serial | choice | Document numbers | أرقام المستندات | restart | | restart=Start again from 1~تبدأ من 1 ; continue=Continue after the old year~تكمل بعد السنة القديمة
+#@FIELD: serial | choice | Document numbers | أرقام المستندات | asis | | asis=Leave as they are (each branch keeps its numbers)~تركها كما هي (كل فرع يحتفظ بأرقامه) ; restart=Start again from 1~تبدأ من 1 ; continue=Continue after the old year~تكمل بعد السنة القديمة
+#@FIELD: fixnum | text | Fixed first numbers (optional)  e.g. 05=1001, 02/04=50001 | أرقام بداية ثابتة (اختياري)  مثل 05=1001 و 02/04=50001 | |
 #@GROUP: Delete these from the NEW year (the old year keeps everything) | يُحذف من السنة الجديدة (وتبقى كاملة في القديمة)
 #@FIELD: d_sales | check | Sales invoices and returns  [sales_hdr, sales_dtl, d_sales_hdr, d_sales_dtl] | فواتير ومرتجعات المبيعات | 1 |
 #@FIELD: d_purch | check | Purchase invoices and returns  [pu_hdr, pu_dtl, d_pu_hdr, d_pu_dtl] | فواتير ومرتجعات المشتريات | 1 |
@@ -20,7 +21,7 @@
 #@FIELD: d_shift | check | Cashier shifts  [pos_shifts] | ورديات الكاشير | 1 |
 #@FIELD: d_misc | check | Notifications and temporary report rows  [notify, tbl_rpt] | التنبيهات وبيانات التقارير المؤقتة | 1 |
 #@FIELD: d_hist | check | Change history log  [hist_log, hist_sess] | سجل التعديلات | 1 |
-#@FIELD: d_esend | check | E-invoice send log (ZATCA)  [pos_esend] - better kept | سجل إرسال الفواتير الإلكترونية (هيئة الزكاة) - الأفضل إبقاؤه | 0 |
+#@FIELD: d_esend | check | E-invoice send log (ZATCA)  [pos_esend] - the e-invoice chain (pos_hash) stays | سجل إرسال الفواتير الإلكترونية (هيئة الزكاة) - وتبقى سلسلة الفواتير (pos_hash) | 1 |
 #@FIELD: d_cust | check | CUSTOMERS too (names, ID and tax numbers)  [customers] | العملاء أيضاً (الأسماء والهويات والأرقام الضريبية) | 0 |
 #@FIELD: d_supp | check | SUPPLIERS too (names and tax numbers)  [suppliers] | الموردون أيضاً (الأسماء والأرقام الضريبية) | 0 |
 #@FIELD: d_items | check | ITEMS too (names, barcodes, prices and stock)  [items] | الأصناف أيضاً (الأسماء والباركود والأسعار والمخزون) | 0 |
@@ -30,9 +31,9 @@
 #  WHAT IS DELETED - one line per tick, the detail tables before their headers.
 #  A table that an older TreeSoft version does not have is simply skipped.
 #  To add something: a #@FIELD line above and a line here.
-#  pos_hash (the chain of the electronic invoices) is never touched, and
-#  pos_esend (what was sent to ZATCA, with the last counter and hash) only when
-#  its own box is ticked. The NAMES IN BRACKETS in the #@FIELD lines are only
+#  pos_hash (the chain of the electronic invoices: counter and last hash) is
+#  never touched. pos_esend (the log of what was sent to ZATCA) is emptied by
+#  default, as TreeSoft's own formate_db does. The NAMES IN BRACKETS in the #@FIELD lines are only
 #  shown: what is deleted is this list - keep the two the same.
 #  A table in dbmstr.tbl_to_copy (TreeSoft's own list of what a new year keeps)
 #  is never emptied, except customers / suppliers / items by their own boxes.
@@ -99,6 +100,80 @@ function Get-Master([string]$db) {
     return ''
 }
 
+# =============================================================================
+#  DOCUMENT NUMBERS: branchs.jv_NN is the LAST number used for document type NN
+#  (its name is in trtypes.tr_no) in that branch - the next one is jv_NN + 1.
+#  "Fixed first numbers" sets it for the types written, e.g.
+#     05=1001          credit sales of every branch start at 1001
+#     02/04=50001      cash sales of branch 02 start at 50001
+#     *=1              every type of every branch starts at 1
+#  Later entries win over earlier ones.
+# =============================================================================
+function Get-JvTypes([string]$db) {
+    return @(SqlRows "SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.branchs') AND name LIKE N'jv[_][0-9][0-9]' ORDER BY name" $db | ForEach-Object { ([string]$_.name).Substring(3) })
+}
+function Get-TypeNames([string]$db) {
+    $h = @{}
+    try { foreach ($r in (SqlRows 'SELECT tr_no, tr_ename, tr_abriv FROM dbo.trtypes' $db)) { $h[([string]$r.tr_no).Trim()] = (([string]$r.tr_ename).Trim() + ' ' + ([string]$r.tr_abriv).Trim()).Trim() } } catch { }
+    return $h
+}
+function Show-Numbers([string]$db) {
+    $ty = Get-JvTypes $db
+    if ($ty.Count -eq 0) { return }
+    $nm = Get-TypeNames $db
+    Info (T 'Last document number of each branch (branchs) - the next one is +1:' 'آخر رقم مستند في كل فرع (branchs) - التالي يزيد 1:')
+    foreach ($b in (SqlRows ('SELECT br_no, ISNULL(br_name, N'''') AS br_name, ' + (($ty | ForEach-Object { 'ISNULL(' + (Q ('jv_' + $_)) + ', 0) AS ' + (Q ('jv_' + $_)) }) -join ', ') + ' FROM dbo.branchs ORDER BY br_no') $db)) {
+        $p = @()
+        foreach ($t in $ty) { $v = [long]$b[('jv_' + $t)]; if ($v -ne 0) { $p += ($t + ' ' + $nm[$t] + ' = ' + $v) } }
+        if ($p.Count -eq 0) { $p = @(T 'all 0 (start from 1)' 'كلها 0 (تبدأ من 1)') }
+        Info ('    ' + ([string]$b.br_no).Trim() + ' ' + ([string]$b.br_name).Trim() + ':  ' + ($p -join ',  '))
+    }
+    $c = @(); $line = @()
+    foreach ($t in $ty) { $line += ($t + ' ' + $nm[$t]).Trim(); if ($line.Count -eq 8) { $c += ($line -join ',  '); $line = @() } }
+    if ($line.Count -gt 0) { $c += ($line -join ',  ') }
+    Info (T 'Type codes for "Fixed first numbers":' 'أكواد الأنواع لـ "أرقام بداية ثابتة":')
+    foreach ($x in $c) { Info ('    ' + $x) }
+}
+# the fixed numbers for the screen: one line per branch and number
+function Fix-Lines($fix, [hashtable]$nm, [hashtable]$bn) {
+    $g = New-Object System.Collections.Specialized.OrderedDictionary
+    foreach ($k in @($fix.Keys)) {
+        $bt = $k.Split('|'); $gk = $bt[0] + '|' + $fix[$k]
+        if (-not $g.Contains($gk)) { $g.Add($gk, (New-Object System.Collections.ArrayList)) }
+        [void]$g[$gk].Add($bt[1])
+    }
+    $out = @()
+    foreach ($gk in @($g.Keys)) {
+        $bv = $gk.Split('|'); $ts = @($g[$gk])
+        if ($ts.Count -le 3) { $te = @($ts | ForEach-Object { ($_ + ' ' + $nm[$_]).Trim() }) -join ',  '; $ta = $te } else { $te = 'types ' + ($ts -join ', '); $ta = 'الأنواع ' + ($ts -join ', ') }
+        $w = $bv[0] + ' ' + $bn[$bv[0]] + ':  '
+        $out += (T ('Branch ' + $w + $te + '  ->  first number ' + $bv[1]) ('فرع ' + $w + $ta + '  ->  أول رقم ' + $bv[1]))
+    }
+    return $out
+}
+# "05=1001, 02/04=50001" -> one entry per branch and type: key 'branch|type' = first number
+function Read-Fix([string]$s, [string]$db) {
+    $out = New-Object System.Collections.Specialized.OrderedDictionary
+    $s = $s.Trim()
+    if (-not $s) { return $out }
+    # Arabic-Indic digits and the Arabic comma are accepted too
+    $d = '٠١٢٣٤٥٦٧٨٩'
+    for ($i = 0; $i -lt 10; $i++) { $s = $s.Replace([string]$d[$i], [string]$i) }
+    $s = $s -replace '\s*([=/])\s*', '$1'
+    $ty = Get-JvTypes $db
+    $brs = @(SqlRows 'SELECT br_no FROM dbo.branchs ORDER BY br_no' $db | ForEach-Object { ([string]$_.br_no).Trim() })
+    if ($ty.Count -eq 0) { Stop-Bad (T 'This TreeSoft version has no document numbers in branchs, so "Fixed first numbers" cannot be used.' 'هذه النسخة من تري سوفت لا تحفظ أرقام المستندات في branchs، فلا يمكن استخدام "أرقام بداية ثابتة".') }
+    foreach ($p in @($s -split '[,;\s\u060C]+' | Where-Object { $_ })) {
+        if ($p -notmatch '^(?:([0-9]{1,2})/)?([0-9]{1,2}|\*)=([0-9]{1,10})$') { Stop-Bad ((T 'Fixed first numbers: write them like 05=1001 or 02/04=50001 (branch/type=number). Not understood:' 'أرقام بداية ثابتة: اكتبها مثل 05=1001 أو 02/04=50001 (فرع/نوع=رقم). غير مفهوم:') + ' ' + $p) }
+        $bb = $Matches[1]; $tt = $Matches[2]; $n = [long]$Matches[3]
+        if (($n -lt 1) -or ($n -gt 2147483647)) { Stop-Bad ((T 'Fixed first numbers: the number must be from 1 to 2147483647:' 'أرقام بداية ثابتة: يجب أن يكون الرقم من 1 إلى 2147483647:') + ' ' + $p) }
+        if ($bb) { $bb = $bb.PadLeft(2, '0'); if ($brs -notcontains $bb) { Stop-Bad ((T 'Fixed first numbers: there is no such branch:' 'أرقام بداية ثابتة: لا يوجد فرع بهذا الرقم:') + ' ' + $bb + '   (' + ($brs -join ', ') + ')') }; $bl = @($bb) } else { $bl = $brs }
+        if ($tt -eq '*') { $tl = $ty } else { $tt = $tt.PadLeft(2, '0'); if ($ty -notcontains $tt) { Stop-Bad ((T 'Fixed first numbers: branchs has no number for this document type:' 'أرقام بداية ثابتة: لا يوجد رقم لهذا النوع في branchs:') + ' ' + $tt) }; $tl = @($tt) }
+        foreach ($b in $bl) { foreach ($t in $tl) { $k = $b + '|' + $t; if ($out.Contains($k)) { $out.Remove($k) }; $out.Add($k, $n) } }
+    }
+    return $out
+}
+
 if ($Phase -eq 'Init') {
     Set-Choices 'src' $years
     if ($years.Count -eq 0) {
@@ -116,6 +191,7 @@ if ($Phase -eq 'Init') {
     }
     Info ((T 'Tables of each box, with their rows in' 'جداول كل خيار وعدد صفوفها في') + ' ' + $cur + ':')
     try { Show-Groups (Get-Counts $cur) '    ' } catch { }
+    try { Show-Numbers $cur } catch { }
     return
 }
 
@@ -204,6 +280,21 @@ foreach ($t in $kill) {
     if (($keepList -contains $t.ToLower()) -and (@('customers', 'suppliers', 'items') -notcontains $t.ToLower())) { Stop-Bad ((T 'TreeSoft keeps this table in a new year (dbmstr.tbl_to_copy), so it is not emptied:' 'يحتفظ تري سوفت بهذا الجدول في السنة الجديدة (dbmstr.tbl_to_copy) فلا يتم تفريغه:') + ' ' + $t) }
 }
 
+# fixed first numbers: never a number that a document KEPT in the new year
+# already has (that box not ticked) - two documents would get the same number
+$fix = Read-Fix ([string]$V['fixnum']) $src
+if ($fix.Count -gt 0) {
+    foreach ($d in @(@('acc_hdr', 'a_brno', 'a_type', 'a_ref'), @('sales_hdr', 'branch', 'invtype', 'ref'), @('pu_hdr', 'branch', 'invtype', 'ref'), @('salofr_hdr', 'branch', 'invtype', 'ref'), @('sto_hdr', 'branch', 'trtype', 'ref'))) {
+        if ($kill -contains $d[0]) { continue }
+        if (-not (SqlVal ('SELECT COL_LENGTH(N''dbo.' + $d[0] + ''', N''' + $d[3] + ''') + COL_LENGTH(N''dbo.' + $d[0] + ''', N''' + $d[1] + ''') + COL_LENGTH(N''dbo.' + $d[0] + ''', N''' + $d[2] + ''')') $src)) { continue }
+        $mx = @{}
+        foreach ($r in (SqlRows ('SELECT RTRIM(' + (Q $d[1]) + ') AS b, RTRIM(' + (Q $d[2]) + ') AS t, MAX(' + (Q $d[3]) + ') AS m FROM dbo.' + (Q $d[0]) + ' GROUP BY ' + (Q $d[1]) + ', ' + (Q $d[2])) $src)) { if ($r.m -isnot [DBNull]) { $mx[([string]$r.b) + '|' + ([string]$r.t)] = [long]$r.m } }
+        foreach ($k in @($fix.Keys)) {
+            if ($mx.ContainsKey($k) -and ($mx[$k] -ge $fix[$k])) { Stop-Bad ((T ('Fixed first numbers: ' + $d[0] + ' is kept in the new year and already has this number. Tick its box or choose a bigger number:') ('أرقام بداية ثابتة: الجدول ' + $d[0] + ' يبقى في السنة الجديدة وفيه هذا الرقم. ضع علامة على خياره أو اختر رقماً أكبر:')) + ' ' + $k.Replace('|', '/') + '=' + $fix[$k] + '  (' + $mx[$k] + ')') }
+        }
+    }
+}
+
 # DOCUMENTS OF THE NEW YEAR ALREADY IN THE OLD ONE stay there only: they are
 # emptied from the new copy with the rest of their box
 $late = @()
@@ -236,6 +327,15 @@ Plan (T ('Backup:  ' + $src + '  ->  ' + $bak) 'نسخة احتياطية')
 Plan (T ('New database:  ' + $new + '   (' + [string][int]($bytes / 1MB) + ' MB)') 'قاعدة جديدة')
 Plan (T ('Dates the new year accepts:  ' + $from.Insert(6, '-').Insert(4, '-') + '  ..  ' + $to.Insert(6, '-').Insert(4, '-')) 'التواريخ المقبولة في السنة الجديدة')
 Plan (T ('New line in ' + $mst + '.dbo.years:  company ' + $comp + ', year ' + $year + ', 12 monthly periods from ' + $from.Insert(6, '-').Insert(4, '-')) 'سطر جديد في جدول السنوات')
+if ($V['serial'] -eq 'restart') { Plan (T 'Document numbers:  start again from 1' 'أرقام المستندات: تبدأ من 1') }
+elseif ($V['serial'] -eq 'continue') { Plan (T ('Document numbers:  continue after the last document of ' + $src) 'أرقام المستندات: تكمل بعد آخر مستند في السنة القديمة') }
+else { Plan (T 'Document numbers:  left as they are (branchs is copied unchanged)' 'أرقام المستندات: تبقى كما هي (ينسخ branchs بدون تغيير)') }
+if ($fix.Count -gt 0) {
+    $nm = Get-TypeNames $src
+    $bn = @{}
+    foreach ($r in (SqlRows 'SELECT br_no, ISNULL(br_name, N'''') AS n FROM dbo.branchs' $src)) { $bn[([string]$r.br_no).Trim()] = ([string]$r.n).Trim() }
+    foreach ($x in (Fix-Lines $fix $nm $bn)) { Plan ('    ' + $x) }
+}
 $cnt = @{}
 foreach ($r in (SqlRows 'SELECT t.name, SUM(p.rows) AS n FROM sys.tables t JOIN sys.partitions p ON p.object_id = t.object_id AND p.index_id IN (0, 1) GROUP BY t.name' $src)) { $cnt[[string]$r.name] = [long]$r.n }
 $parts = @()
@@ -366,9 +466,22 @@ try {
         Step (T 'Document numbers continue' 'أرقام المستندات تكمل')
         if (SqlVal "SELECT OBJECT_ID(N'dbo.move_tr_serial')" $new) { [void](Sql ('EXEC dbo.move_tr_serial @old_db = ' + (N $src) + ', @move_serial = 1') $new) }
         else { Stop-Bad (T 'This TreeSoft version cannot continue the numbers. Choose "Start again from 1".' 'هذه النسخة من تري سوفت لا تدعم إكمال الأرقام. اختر "تبدأ من 1".') }
-    } else {
+    } elseif ($V['serial'] -eq 'restart') {
+        Step (T 'Document numbers start from 1' 'أرقام المستندات تبدأ من 1')
         $jv = @(SqlRows "SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.branchs') AND name LIKE N'jv[_][0-9][0-9]'" $new | ForEach-Object { (Q ([string]$_.name)) + ' = 0' })
         if ($jv.Count -gt 0) { [void](Sql ('UPDATE dbo.branchs SET ' + ($jv -join ', ')) $new) }
+    }
+    # otherwise ("leave as they are") branchs stays exactly as it was copied
+
+    if ($fix.Count -gt 0) {
+        Step (T 'Fixed first numbers' 'أرقام البداية الثابتة')
+        foreach ($k in @($fix.Keys)) {
+            $bt = $k.Split('|')
+            $c = Q ('jv_' + $bt[1])
+            [void](Sql ('UPDATE dbo.branchs SET ' + $c + ' = ' + ([long]$fix[$k] - 1) + ' WHERE br_no = ' + (N $bt[0])) $new)
+            if ([long](SqlVal ('SELECT ' + $c + ' FROM dbo.branchs WHERE br_no = ' + (N $bt[0])) $new) -ne ([long]$fix[$k] - 1)) { Stop-Bad ('branchs ' + $k) }
+        }
+        foreach ($x in (Fix-Lines $fix $nm $bn)) { Info ('    ' + $x) }
     }
 
     foreach ($x in $trg) { [void](Sql ('ENABLE TRIGGER ' + $x.g + ' ON ' + $x.t) $new) }
