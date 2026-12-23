@@ -151,6 +151,77 @@ function Fix-Lines($fix, [hashtable]$nm, [hashtable]$bn) {
     }
     return $out
 }
+# =============================================================================
+#  THE DATES OF THE NEW YEAR (Dec 2026, owner: "include the dates fixed too").
+#  Besides its line in <master>.dbo.years (calstart / calend / per01..per12):
+#   * taxperiods (the VAT periods the tax reports choose from) of the NEW
+#     database are moved into the new year's dates - same months and days, the
+#     last day of a month stays the last day; only when none is in it yet;
+#   * the year database's own old copy of dbo.years gets the new year's line too.
+#  Dates that belong to the data itself stay as they are (offers, price
+#  promotions, item expiry, the e-invoice start date) - see Show-KeptDates.
+# =============================================================================
+function Map-TaxDate([DateTime]$d, [DateTime]$s) {
+    $last = ($d.Day -eq [DateTime]::DaysInMonth($d.Year, $d.Month))
+    foreach ($y in @($s.Year, ($s.Year + 1), ($s.Year + 2))) {
+        $dd = $d.Day; $dim = [DateTime]::DaysInMonth($y, $d.Month)
+        if ($last -or ($dd -gt $dim)) { $dd = $dim }
+        $c = New-Object DateTime($y, $d.Month, $dd)
+        if ($c -ge $s) { return $c }
+    }
+    return $null
+}
+function D8([string]$t) {
+    $o = [DateTime]::MinValue
+    if ([DateTime]::TryParseExact($t.Trim(), 'yyyyMMdd', [System.Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$o)) { return $o }
+    return $null
+}
+# the VAT periods of $db moved into $s..$e: @{ Moves = list of @{ b; n; a; z; nm }; Note = '' }
+function Get-TaxMoves([string]$db, [DateTime]$s, [DateTime]$e) {
+    $res = @{ Moves = @(); Note = '' }
+    if (-not (SqlVal "SELECT CASE WHEN COL_LENGTH(N'dbo.taxperiods', N'prd_start') > 0 AND COL_LENGTH(N'dbo.taxperiods', N'prd_end') > 0 AND COL_LENGTH(N'dbo.taxperiods', N'prd_no') > 0 AND COL_LENGTH(N'dbo.taxperiods', N'prd_brno') > 0 THEN 1 END" $db)) { return $res }
+    $tp = @(SqlRows 'SELECT ISNULL(prd_brno, '''') AS b, prd_no AS n, prd_start AS a, prd_end AS z, prd_name AS nm FROM dbo.taxperiods ORDER BY prd_brno, prd_no' $db)
+    if ($tp.Count -eq 0) { $res.Note = T 'There are no VAT periods (taxperiods) - add them in TreeSoft.' 'لا توجد فترات ضريبة (taxperiods) - أضفها من تري سوفت.'; return $res }
+    $keys = @($tp | ForEach-Object { ([string]$_.b) + '|' + ([string]$_.n) } | Sort-Object -Unique)
+    if ($keys.Count -ne $tp.Count) { $res.Note = T 'The VAT periods (taxperiods) have the same number twice - not moved, correct them in TreeSoft.' 'فترات الضريبة فيها رقم مكرر - لم تُنقل، صححها من تري سوفت.'; return $res }
+    $inside = @($tp | Where-Object { $a = D8 ([string]$_.a); $z = D8 ([string]$_.z); $a -and $z -and ($a -ge $s) -and ($z -le $e) })
+    if ($inside.Count -gt 0) { $res.Note = T ('VAT periods already in the new year (' + $inside.Count + ' of ' + $tp.Count + ') - taxperiods is left as it is.') ('فترات ضريبة موجودة في السنة الجديدة - يبقى taxperiods كما هو.'); return $res }
+    $bad = @()
+    foreach ($p in $tp) {
+        $a = D8 ([string]$p.a); $z = D8 ([string]$p.z)
+        if ((-not $a) -or (-not $z) -or ($z -lt $a)) { $bad += [string]$p.n; continue }
+        $na = Map-TaxDate $a $s
+        if (-not $na) { $bad += [string]$p.n; continue }
+        $nz = $na.AddDays(($z - $a).TotalDays)
+        $nzm = Map-TaxDate $z $s
+        if ($nzm -and ($nzm -ge $na) -and ([Math]::Abs(($nzm - $nz).TotalDays) -le 3)) { $nz = $nzm }
+        if ($nz -gt $e) { $bad += [string]$p.n; continue }
+        $res.Moves += @{ b = [string]$p.b; n = [int]$p.n; a = ([string]$p.a).Trim(); z = ([string]$p.z).Trim(); na = $na.ToString('yyyyMMdd'); nz = $nz.ToString('yyyyMMdd'); nm = ([string]$p.nm).Trim() }
+    }
+    if ($bad.Count -gt 0) { $res.Note = (T 'These VAT periods do not fit into the new year and stay as they are:' 'فترات ضريبة لا تقع في السنة الجديدة وتبقى كما هي:') + ' ' + ($bad -join ', ') }
+    return $res
+}
+function Show8([string]$t) { $t = $t.Trim(); if ($t.Length -eq 8) { return $t.Insert(6, '-').Insert(4, '-') }; return $t }
+# dates that belong to the data and are NOT changed - said in the plan, so
+# nothing is a surprise later
+function Show-KeptDates([string]$db, [string]$f8) {
+    $p = @()
+    try {
+        if (SqlVal "SELECT COL_LENGTH(N'dbo.items_offer', N'EndDate')" $db) {
+            $n = [long](SqlVal ('SELECT COUNT(*) FROM dbo.items_offer WHERE EndDate < CONVERT(date, ' + (N $f8) + ', 112)') $db)
+            if ($n -gt 0) { $p += ((T 'item offers that ended before the new year' 'عروض أصناف انتهت قبل السنة الجديدة') + ' (items_offer) ' + $n) }
+        }
+        foreach ($t in @('brprices', 'delvrprices')) {
+            if (SqlVal ('SELECT COL_LENGTH(N''dbo.' + $t + ''', N''prm_end'')') $db) {
+                $n = [long](SqlVal ('SELECT COUNT(*) FROM dbo.' + (Q $t) + ' WHERE prm_end LIKE N''[12][0-9][0-9][0-9][01][0-9][0-3][0-9]'' AND prm_end < ' + (N $f8)) $db)
+                if ($n -gt 0) { $p += ((T 'price promotions that ended before the new year' 'عروض أسعار انتهت قبل السنة الجديدة') + ' (' + $t + ') ' + $n) }
+            }
+        }
+    } catch { }
+    Plan (T 'Not changed (they belong to the data): item offers and price promotions with their own dates, item expiry dates, the e-invoice start date (companys), creation / last-login stamps.' 'لا يتغير (تخص البيانات): عروض الأصناف والأسعار بتواريخها، تواريخ انتهاء الأصناف، تاريخ بدء الفوترة الإلكترونية، تواريخ الإنشاء وآخر دخول.')
+    if ($p.Count -gt 0) { Plan ('    ' + ($p -join ',  ')) }
+}
+
 # "05=1001, 02/04=50001" -> one entry per branch and type: key 'branch|type' = first number
 function Read-Fix([string]$s, [string]$db) {
     $out = New-Object System.Collections.Specialized.OrderedDictionary
@@ -327,6 +398,16 @@ Plan (T ('Backup:  ' + $src + '  ->  ' + $bak) 'نسخة احتياطية')
 Plan (T ('New database:  ' + $new + '   (' + [string][int]($bytes / 1MB) + ' MB)') 'قاعدة جديدة')
 Plan (T ('Dates the new year accepts:  ' + $from.Insert(6, '-').Insert(4, '-') + '  ..  ' + $to.Insert(6, '-').Insert(4, '-')) 'التواريخ المقبولة في السنة الجديدة')
 Plan (T ('New line in ' + $mst + '.dbo.years:  company ' + $comp + ', year ' + $year + ', 12 monthly periods from ' + $from.Insert(6, '-').Insert(4, '-')) 'سطر جديد في جدول السنوات')
+$fromD = D8 $from; $toD = D8 $to
+$tax = Get-TaxMoves $src $fromD $toD
+if ($tax.Moves.Count -gt 0) {
+    Plan (T 'VAT periods of the new year (taxperiods) - moved into its dates:' 'فترات الضريبة في السنة الجديدة - تُنقل إلى تواريخها:')
+    foreach ($x in $tax.Moves) { Plan ('    ' + $x.n + ' ' + $x.nm + ':  ' + (Show8 $x.a) + ' .. ' + (Show8 $x.z) + '  ->  ' + (Show8 $x.na) + ' .. ' + (Show8 $x.nz)) }
+}
+if ($tax.Note) { Plan ('    ' + $tax.Note) }
+$yCopy = [bool](SqlVal "SELECT OBJECT_ID(N'dbo.years', N'U')" $src)
+if ($yCopy) { Plan (T ('The old copy of the list of years inside ' + $new + ' gets the same new line.') ('النسخة القديمة من قائمة السنوات داخل القاعدة الجديدة تأخذ نفس السطر.')) }
+Show-KeptDates $src $from
 if ($V['serial'] -eq 'restart') { Plan (T 'Document numbers:  start again from 1' 'أرقام المستندات: تبدأ من 1') }
 elseif ($V['serial'] -eq 'continue') { Plan (T ('Document numbers:  continue after the last document of ' + $src) 'أرقام المستندات: تكمل بعد آخر مستند في السنة القديمة') }
 else { Plan (T 'Document numbers:  left as they are (branchs is copied unchanged)' 'أرقام المستندات: تبقى كما هي (ينسخ branchs بدون تغيير)') }
@@ -484,6 +565,16 @@ try {
         foreach ($x in (Fix-Lines $fix $nm $bn)) { Info ('    ' + $x) }
     }
 
+    if ($tax.Moves.Count -gt 0) {
+        Step (T 'VAT periods moved into the new year' 'نقل فترات الضريبة إلى السنة الجديدة')
+        foreach ($x in $tax.Moves) {
+            $w = ' WHERE ISNULL(prd_brno, '''') = ' + (N $x.b) + ' AND prd_no = ' + $x.n
+            [void](Sql ('UPDATE dbo.taxperiods SET prd_start = ' + (N $x.na) + ', prd_end = ' + (N $x.nz) + $w) $new)
+            if ([int](SqlVal ('SELECT COUNT(*) FROM dbo.taxperiods' + $w + ' AND prd_start = ' + (N $x.na) + ' AND prd_end = ' + (N $x.nz)) $new) -ne 1) { Stop-Bad ('taxperiods ' + $x.n) }
+            Info ('    ' + $x.n + ' ' + $x.nm + ':  ' + (Show8 $x.na) + ' .. ' + (Show8 $x.nz))
+        }
+    }
+
     foreach ($x in $trg) { [void](Sql ('ENABLE TRIGGER ' + $x.g + ' ON ' + $x.t) $new) }
 
     # nothing that was not ticked may have lost a row
@@ -517,6 +608,17 @@ try {
         $yr = @(SqlRows ('SELECT calname, calstart, calend FROM dbo.years WHERE comp_id = ' + (N $comp) + ' AND yrcode = ' + (N $year)) $mst)[0]
         Info ('    ' + $comp + ' / ' + $year + '   ' + ([string]$yr.calname).Trim() + '   ' + ([string]$yr.calstart).Trim() + ' .. ' + ([string]$yr.calend).Trim())
     } catch { }
+
+    # ---- the year database's own old copy of the list of years: the same line
+    # (not needed by TreeSoft to open the year - a problem here is only reported)
+    if ($yCopy) {
+        try {
+            $cc = @(SqlRows ("SELECT c.name FROM sys.columns c WHERE c.object_id = OBJECT_ID(N'dbo.years') AND c.is_identity = 0 AND c.is_computed = 0 AND c.name IN (SELECT m.name FROM " + (Q $mst) + ".sys.columns m WHERE m.object_id = OBJECT_ID(N'" + $mst.Replace("'", "''") + ".dbo.years')) ORDER BY c.column_id") $new | ForEach-Object { Q ([string]$_.name) })
+            $w = ' WHERE comp_id = ' + (N $comp) + ' AND yrcode = ' + (N $year)
+            [void](Sql ('DELETE FROM dbo.years' + $w + '; INSERT INTO dbo.years (' + ($cc -join ', ') + ') SELECT ' + ($cc -join ', ') + ' FROM ' + (Q $mst) + '.dbo.years' + $w) $new)
+            if ([int](SqlVal ('SELECT COUNT(*) FROM dbo.years' + $w) $new) -eq 1) { Info ((T 'The old copy of the list of years in' 'النسخة القديمة من قائمة السنوات في') + ' ' + $new + ':  ' + $comp + ' / ' + $year) }
+        } catch { Warn ((T 'The old copy of the list of years inside the new database could not be updated (TreeSoft does not need it):' 'تعذر تحديث النسخة القديمة من قائمة السنوات داخل القاعدة الجديدة (لا يحتاجها تري سوفت):') + ' ' + $_.Exception.GetBaseException().Message) }
+    }
 } catch {
     $why = $_.Exception.GetBaseException()
     $failed = $new + '_failed_' + $stamp
