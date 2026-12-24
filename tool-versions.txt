@@ -1,0 +1,11 @@
+# The newest version of each Treesoft tool. The small "i" in each tool reads its own line.
+# A higher version here than the tool has = the tool shows "New version" and downloads it from the link.
+#
+# New version? 1. upload the new program   2. then change its version number here.
+# The number must be the same as inside the program. Links must start with https://
+#
+# name | newest version | link
+TreesoftSetup | 8.0.0 | https://github.com/wxwf/InstallerFiles/releases/download/test/TreesoftSetup.exe
+TreesoftUpdate | 1.0.0 | https://github.com/wxwf/InstallerFiles/releases/download/test/TreesoftUpdate.exe
+SqlTableManager | 2.0.0 | https://github.com/wxwf/InstallerFiles/releases/download/test/SqlTableManager.exe
+PrinterManager | 1.0.0 | https://github.com/wxwf/InstallerFiles/releases/download/test/PrinterManager.exe
