@@ -1,0 +1,23 @@
+# =============================================================================
+#  TREESOFT-UPDATE-SHORTCUTS        (keep this line - the updater looks for it)
+# =============================================================================
+#  The Advanced window of TreesoftUpdate shows the shortcuts of this list and
+#  runs the ticked ones at the end of an update, in this order.
+#
+#      name.ps1 | default     every update runs it by itself (also the main
+#                             installer's); it can be unticked by hand
+#      name.ps1 | ask         it runs only when somebody ticks it
+#
+#  ADD A SHORTCUT     upload its .ps1 file to this folder and add a line here
+#  CHANGE ONE         edit its .ps1 file
+#  HIDE ONE           put a # in front of its line
+#  No new version of the updater is needed for any of these.
+#  How a shortcut is written: HOW-TO.md in this folder.
+#
+#  THIS REPOSITORY IS PUBLIC - never put a password or a customer's data here.
+#  Whoever can change this folder can run commands as administrator on every
+#  PC that is updated: keep the GitHub account protected (2FA).
+#  The last line must stay #EOF.
+# =============================================================================
+pos-return-receipt.ps1 | ask
+#EOF
