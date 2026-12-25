@@ -1,23 +1,25 @@
 #@TITLE: Return receipt like the sale receipt | إيصال المرتجع مثل إيصال المبيعات
-#@NOTE: Makes the POS return receipt from a copy of the sale receipt. The sale receipt itself is not changed. | ينشئ إيصال المرتجع من نسخة من إيصال المبيعات. إيصال المبيعات نفسه لا يتغير.
+#@NOTE: Writes the sale / return condition in the sale receipt, then makes the return receipt from a copy of it. | يكتب شرط المبيعات والمرتجع في إيصال المبيعات، ثم ينشئ إيصال المرتجع من نسخة منه.
 #@END
 
 # ============ CHANGE ONLY THESE LINES ========================================
-$sale   = 'reports\Pos_Sale_rpt.frx'        # only READ, never changed
+$sale   = 'reports\Pos_Sale_rpt.frx'        # changed FIRST: the words become the condition
 $return = 'reports\Pos_RSale_rpt.frx'       # removed; the copy gets this name
 $copy   = 'reports\Pos_RSale_rpt_new.frx'   # the name of the copy while it is made
 
 # The words to look for. Not in the sale receipt = nothing is done.
 $word = 'مبيعات نقدية'
 
-# THE CONDITION that takes the place of these words in the copy. Write it on the
-# line between @' and '@ just as in the report designer, for example
+# THE CONDITION that takes the place of these words in the sale receipt (and so
+# also in its copy, the return receipt). A PC that already has a condition keeps
+# it: a new one written here reaches only receipts that still have the words.
+# Write it on the line between @' and '@ just as in the report designer, for example
 #   [IIf([pos_dtl.type]==0,"text 1","text 2")]
 $condition = @'
 [IIf( [pos_dtl.type] ==0," فاتورة مرتجع","فاتورة مبيعات")]
 '@
 
-# How this text box behaves in the copy: a text that is too wide is made
+# How this text box behaves: a text that is too wide is made
 # narrower (Auto shrink = FontWidth) and stays on one line (Word wrap = off).
 $look = ' WordWrap="false" AutoShrink="FontWidth"'
 # =============================================================================
@@ -26,8 +28,7 @@ function Print-Of([string]$rel) { return [BitConverter]::ToString((New-Object Se
 
 if (-not (Has-File $sale)) { Info (T ($sale + ': not in this folder, nothing to do') 'الملف غير موجود'); return }
 $bad = @(Report-Problems $sale)
-if ($bad.Count -gt 0) { Stop-Bad ($sale + ': cannot be copied - ' + ($bad -join ', ')) }
-$before = Print-Of $sale
+if ($bad.Count -gt 0) { Stop-Bad ($sale + ': nothing was changed - ' + ($bad -join ', ')) }
 
 # 1. are the words in a text box?
 $text = Read-Text $sale
@@ -37,10 +38,11 @@ foreach ($m in [regex]::Matches($text, '<TextObject [^<>]*>')) {
     $a = [regex]::Match($m.Value, ' Text="([^"]*)"')
     if (-not $a.Success) { continue }
     $v = $a.Groups[1].Value
+    if ($put -and $v.Contains($put)) { $ready = $true; continue }   # done by an earlier update
     $p = $v.IndexOf($word)
     if ($p -lt 0) { continue }
     $left = $v.Substring(0, $p)
-    # inside [ ]: the sale receipt has a condition of its own, copy it as it is
+    # inside [ ]: the sale receipt has a condition of its own, it stays as it is
     if ($left.Split('[').Length -gt $left.Split(']').Length) { $ready = $true; continue }
     $old += $m.Value
     $tag = [regex]::Replace($m.Value, ' (AllowExpressions|WordWrap|AutoShrink)="[^"]*"', '')
@@ -58,11 +60,19 @@ if ($old.Count -gt 0) {
     }
 }
 
-# 2. a copy with another name, with the condition in it
+# 2. the sale receipt FIRST (Change-Text keeps the old file in _ts_update_backup,
+#    and everything goes back by itself when a later step fails)
+for ($i = 0; $i -lt $old.Count; $i++) {
+    if ((Find-Text $sale $old[$i]) -lt 1) { continue }     # two boxes that are exactly the same
+    if ((Change-Text $sale $old[$i] $new[$i]) -lt 1) { Stop-Bad ($sale + ': the text could not be changed') }
+}
+$bad = @(Report-Problems $sale)
+if ($bad.Count -gt 0) { Stop-Bad ($sale + ': ' + ($bad -join ', ')) }
+$done = Print-Of $sale
+
+# then an exact copy of it, with another name
 Copy-File $sale $copy
-for ($i = 0; $i -lt $old.Count; $i++) { if ((Change-Text $copy $old[$i] $new[$i]) -lt 1) { Stop-Bad ($copy + ': the text could not be changed') } }
-$bad = @(Report-Problems $copy)
-if ($bad.Count -gt 0) { Stop-Bad ($copy + ': ' + ($bad -join ', ')) }
+if ((Print-Of $copy) -ne $done) { Stop-Bad ($copy + ': is not the same as the sale receipt') }
 
 # 3. remove the old return receipt and give the copy its name
 if ((Has-File $return) -and ((Print-Of $return) -eq (Print-Of $copy))) {
@@ -74,6 +84,6 @@ if ((Has-File $return) -and ((Print-Of $return) -eq (Print-Of $copy))) {
     Good (T ($return + ': made from the sale receipt') 'تم إنشاء إيصال المرتجع من إيصال المبيعات')
 }
 
-# 4. the sale receipt must be exactly what it was
-if ((Print-Of $sale) -ne $before) { Stop-Bad ($sale + ': changed while this was running') }
+# 4. both receipts must now be the same
+if (((Print-Of $sale) -ne $done) -or ((Print-Of $return) -ne $done)) { Stop-Bad ($return + ': is not the same as the sale receipt') }
 #@EOF
