@@ -12,10 +12,14 @@ $word = 'مبيعات نقدية'
 
 # THE CONDITION that takes the place of these words in the copy. Write it on the
 # line between @' and '@ just as in the report designer, for example
-#   [IIf([pos_hdr.type]==0,"text 1","text 2")]
+#   [IIf([pos_dtl.type]==0,"text 1","text 2")]
 $condition = @'
-[IIf([pos_hdr.type]==0,"مرتجع نقدية",IIf([pos_hdr.type]==2,"مرتجع آجل","مبيعات نقدية"))]
+[IIf( [pos_dtl.type] ==0," فاتورة مرتجع","فاتورة مبيعات")]
 '@
+
+# How this text box behaves in the copy: a text that is too wide is made
+# narrower (Auto shrink = FontWidth) and stays on one line (Word wrap = off).
+$look = ' WordWrap="false" AutoShrink="FontWidth"'
 # =============================================================================
 
 function Print-Of([string]$rel) { return [BitConverter]::ToString((New-Object Security.Cryptography.SHA1CryptoServiceProvider).ComputeHash([IO.File]::ReadAllBytes((Full $rel)))) }
@@ -39,7 +43,8 @@ foreach ($m in [regex]::Matches($text, '<TextObject [^<>]*>')) {
     # inside [ ]: the sale receipt has a condition of its own, copy it as it is
     if ($left.Split('[').Length -gt $left.Split(']').Length) { $ready = $true; continue }
     $old += $m.Value
-    $new += $m.Value.Replace($a.Value, (' Text="' + $v.Replace($word, $put) + '"')).Replace(' AllowExpressions="false"', '')
+    $tag = [regex]::Replace($m.Value, ' (AllowExpressions|WordWrap|AutoShrink)="[^"]*"', '')
+    $new += $tag.Replace($a.Value, (' Text="' + $v.Replace($word, $put) + '"' + $look))
 }
 if (($old.Count -eq 0) -and -not $ready) { Info (T ($sale + ': "' + $word + '" is not in it, nothing was changed') 'النص غير موجود، لم يتم تغيير أي شيء'); return }
 
