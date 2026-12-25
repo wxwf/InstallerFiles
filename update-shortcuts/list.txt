@@ -19,5 +19,5 @@
 #  PC that is updated: keep the GitHub account protected (2FA).
 #  The last line must stay #EOF.
 # =============================================================================
-pos-return-receipt.ps1 | ask
+pos-return-receipt.ps1 | default
 #EOF
