@@ -32,3 +32,25 @@
 --#NOTE: Back to the old cost method. Item costs of the newest year are calculated again. | الرجوع إلى طريقة التكلفة القديمة وإعادة حساب تكلفة أصناف آخر سنة.
 --#DB: newest
 exec wac_set_mode 0
+
+--#TITLE: نهاية السنة المالية 2027
+--#NOTE: The newest year of each company accepts dates until 31-12-2027. Nothing else changes. | آخر سنة لكل شركة تقبل التواريخ حتى 31-12-2027. لا يتغير أي شيء آخر.
+--#DB: dbmstr
+-- Changes one value: years.calend (the last day of the year) of the newest year
+-- of each company. It is only moved later, never earlier, so running it again
+-- does nothing. TreeSoft must be opened again to see the new date.
+DECLARE @end char(8), @msg nvarchar(4000);
+SET @end = '20271231';
+SET @msg = N'';
+SELECT @msg = @msg + RTRIM(y.comp_id) + N'/' + RTRIM(y.yrcode) + N': ' + ISNULL(RTRIM(y.calend), N'-') + N' -> ' + @end + N'   '
+FROM dbo.years y
+WHERE y.yrcode = (SELECT MAX(n.yrcode) FROM dbo.years n WHERE n.comp_id = y.comp_id AND n.yrcode LIKE '[12][0-9][0-9][0-9]')
+  AND y.yrcode <= LEFT(@end, 4)
+  AND (y.calend IS NULL OR ISDATE(y.calend) = 0 OR y.calend < @end);
+UPDATE y SET calend = @end
+FROM dbo.years y
+WHERE y.yrcode = (SELECT MAX(n.yrcode) FROM dbo.years n WHERE n.comp_id = y.comp_id AND n.yrcode LIKE '[12][0-9][0-9][0-9]')
+  AND y.yrcode <= LEFT(@end, 4)
+  AND (y.calend IS NULL OR ISDATE(y.calend) = 0 OR y.calend < @end);
+IF @msg = N'' SET @msg = N'nothing to change';
+PRINT @msg;
