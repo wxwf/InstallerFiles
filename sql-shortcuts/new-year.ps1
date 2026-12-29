@@ -3,11 +3,11 @@
 #@TITLE: Open a new year | فتح سنة جديدة
 #@NOTE: Backs up the chosen year, restores the backup as a NEW database for the new year, then empties the invoices and movements you tick below - only in the new one. Items, customers, suppliers and accounts stay. The old year is never changed. | يأخذ نسخة احتياطية من السنة المختارة ويستعيدها كقاعدة جديدة للسنة الجديدة، ثم يحذف الفواتير والحركات المحددة أدناه من القاعدة الجديدة فقط. تبقى الأصناف والعملاء والموردون والحسابات. السنة القديمة لا تتغير أبداً.
 #@BUTTON: Open the new year | فتح السنة الجديدة
-#@FIELD: src | list | Year to copy from | السنة المنسوخ منها | | refresh
+#@FIELD: src | list | Company and year to copy from | الشركة والسنة المنسوخ منها | | refresh
 #@FIELD: year | text | New year | السنة الجديدة | |
 #@FIELD: bak | folder | Backup folder (on the server) | مجلد النسخة الاحتياطية (على الخادم) | |
-#@FIELD: bal | choice | Accounts, customers, suppliers | أرصدة الحسابات والعملاء والموردين | carry | | carry=Closing balance becomes the opening balance~الرصيد الختامي يصبح افتتاحياً ; zero=Start from zero~البدء من الصفر ; asis=Leave as they are~تركها كما هي
-#@FIELD: stock | choice | Stock quantities | كميات المخزون | carry | | carry=Quantity on hand becomes the opening quantity~الكمية الحالية تصبح افتتاحية ; zero=Start from zero~البدء من الصفر ; asis=Leave as they are~تركها كما هي
+#@FIELD: bal | choice | Accounts, customers, suppliers | أرصدة الحسابات والعملاء والموردين | zero | | zero=Start from zero~البدء من الصفر ; carry=Closing balance becomes the opening balance~الرصيد الختامي يصبح افتتاحياً ; asis=Leave as they are~تركها كما هي
+#@FIELD: stock | choice | Stock quantities | كميات المخزون | zero | | zero=Start from zero~البدء من الصفر ; carry=Quantity on hand becomes the opening quantity~الكمية الحالية تصبح افتتاحية ; asis=Leave as they are~تركها كما هي
 #@FIELD: serial | choice | Document numbers | أرقام المستندات | asis | | asis=Leave as they are (each branch keeps its numbers)~تركها كما هي (كل فرع يحتفظ بأرقامه) ; restart=Start again from 1~تبدأ من 1 ; continue=Continue after the old year~تكمل بعد السنة القديمة
 #@FIELD: fixnum | text | Fixed first numbers (optional)  e.g. 05=1001, 02/04=50001 | أرقام بداية ثابتة (اختياري)  مثل 05=1001 و 02/04=50001 | |
 #@GROUP: Delete these from the NEW year (the old year keeps everything) | يُحذف من السنة الجديدة (وتبقى كاملة في القديمة)
@@ -99,6 +99,36 @@ function Get-Master([string]$db) {
     if (SqlVal "SELECT DB_ID(N'dbmstr')") { return 'dbmstr' }
     return ''
 }
+
+# THE YEARS ARE SHOWN WITH THE COMPANY NAME (companys of their master database):
+# "2026  -  01  -  company name". The year and the number come first, so a long
+# name never hides them. The name is used only when that master really lists this
+# company and year (a server can hold two TreeSofts), else the database name.
+# $yrShow = the lines of the list, $yrDb[line] = its database,
+# $yrName[database] = the company for the plan and the report.
+$yrShow = @(); $yrDb = @{}; $yrName = @{}; $mstNames = @{}; $mstYears = @{}
+foreach ($d in $years) {
+    $m = ''
+    try { $m = Get-Master $d } catch { }
+    if (-not $mstNames.ContainsKey($m)) {
+        $mstNames[$m] = @{}; $mstYears[$m] = @{}
+        try { if ($m -and (SqlVal "SELECT OBJECT_ID(N'dbo.companys')" $m)) {
+            foreach ($r in (SqlRows 'SELECT comp_id, comp_name FROM dbo.companys' $m)) { $mstNames[$m][([string]$r.comp_id).Trim()] = (([string]$r.comp_name) -replace '\s+', ' ').Trim() }
+            foreach ($r in (SqlRows 'SELECT comp_id, yrcode FROM dbo.years' $m)) { $mstYears[$m][([string]$r.comp_id).Trim() + '|' + ([string]$r.yrcode).Trim()] = 1 }
+        } } catch { }
+    }
+    $c = $d.Substring(2, 2); $y = $d.Substring(5)
+    $s = ''
+    if ($mstYears[$m].ContainsKey($c + '|' + $y)) { $s = [string]$mstNames[$m][$c] }
+    # (the invisible left-to-right mark keeps numbers after an Arabic name in order)
+    if ($s) { $yrName[$d] = $s + [string][char]0x200E + ' (' + $c + ')' } else { $s = $d; $yrName[$d] = $c }
+    $s = $y + '  -  ' + $c + '  -  ' + $s
+    $yrShow += $s
+    $yrDb[$s] = $d
+}
+# the chosen line -> its database
+$pick = [string]$V['src']
+if ($yrDb.ContainsKey($pick)) { $pick = [string]$yrDb[$pick] }
 
 # =============================================================================
 #  DOCUMENT NUMBERS: branchs.jv_NN is the LAST number used for document type NN
@@ -246,20 +276,21 @@ function Read-Fix([string]$s, [string]$db) {
 }
 
 if ($Phase -eq 'Init') {
-    Set-Choices 'src' $years
+    Set-Choices 'src' $yrShow
     if ($years.Count -eq 0) {
         Warn (T 'There is no TreeSoft year on this server (a name like db01y2026).' 'لا توجد سنة تري سوفت على هذا الخادم (اسم مثل db01y2026).')
         return
     }
-    $cur = [string]$V['src']
+    $cur = $pick
     if ($years -notcontains $cur) { if ($years -contains $WorkDb) { $cur = $WorkDb } else { $cur = $years[0] } }
-    Set-Field 'src' $cur
+    foreach ($s in $yrShow) { if ($yrDb[$s] -eq $cur) { Set-Field 'src' $s } }
     if ((-not $V['year']) -or ($V['_changed'] -eq 'src')) { Set-Field 'year' ([string]([int]$cur.Substring(5) + 1)) }
     if (-not $V['bak']) {
         $b = ''
         try { $b = [string](SqlVal "DECLARE @p nvarchar(512); EXEC master.dbo.xp_instance_regread N'HKEY_LOCAL_MACHINE', N'Software\Microsoft\MSSQLServer\MSSQLServer', N'BackupDirectory', @p OUTPUT; SELECT @p") } catch { }
         Set-Field 'bak' $b
     }
+    Info ('Company:  ' + $yrName[$cur] + '   ' + $cur + '  |  الشركة')
     Info ((T 'Tables of each box, with their rows in' 'جداول كل خيار وعدد صفوفها في') + ' ' + $cur + ':')
     try { Show-Groups (Get-Counts $cur) '    ' } catch { }
     try { Show-Numbers $cur } catch { }
@@ -267,7 +298,7 @@ if ($Phase -eq 'Init') {
 }
 
 # ---------------------------------------------------------------------- CHECK
-$src = [string]$V['src']
+$src = $pick
 $year = ([string]$V['year']).Trim()
 $bak = ([string]$V['bak']).Trim().TrimEnd('\')
 if ($years -notcontains $src) { Stop-Bad (T 'Choose the year to copy from.' 'اختر السنة المنسوخ منها.') }
@@ -394,6 +425,7 @@ $who = @(SqlRows ("SELECT DISTINCT ISNULL(s.host_name, N'?') AS h FROM sys.syspr
     " WHERE x.spid <> @@SPID AND x.dbid = DB_ID(" + (N $src) + ") AND ISNULL(s.program_name, N'') NOT LIKE N'SQL Manager%'"))
 if ($who.Count -gt 0) { Warn ((T 'Still connected to the old year - what they save from now on will NOT be in the new year. Ask them to stop until this is finished:' 'ما زالوا متصلين بالسنة القديمة - ما يحفظونه من الآن لن يكون في السنة الجديدة. اطلب منهم التوقف حتى ينتهي هذا:') + ' ' + (@($who | ForEach-Object { ([string]$_.h).Trim() } | Sort-Object -Unique) -join ', ')) }
 
+Plan ('Company:  ' + $yrName[$src] + '   ' + $oldYear + '  ->  ' + $year + '  |  الشركة')
 Plan (T ('Backup:  ' + $src + '  ->  ' + $bak) 'نسخة احتياطية')
 Plan (T ('New database:  ' + $new + '   (' + [string][int]($bytes / 1MB) + ' MB)') 'قاعدة جديدة')
 Plan (T ('Dates the new year accepts:  ' + $from.Insert(6, '-').Insert(4, '-') + '  ..  ' + $to.Insert(6, '-').Insert(4, '-')) 'التواريخ المقبولة في السنة الجديدة')
@@ -408,6 +440,12 @@ if ($tax.Note) { Plan ('    ' + $tax.Note) }
 $yCopy = [bool](SqlVal "SELECT OBJECT_ID(N'dbo.years', N'U')" $src)
 if ($yCopy) { Plan (T ('The old copy of the list of years inside ' + $new + ' gets the same new line.') ('النسخة القديمة من قائمة السنوات داخل القاعدة الجديدة تأخذ نفس السطر.')) }
 Show-KeptDates $src $from
+if ($V['bal'] -eq 'zero') { Plan (T 'Accounts, customers, suppliers:  all balances start from ZERO' 'الحسابات والعملاء والموردون: كل الأرصدة تبدأ من الصفر') }
+elseif ($V['bal'] -eq 'carry') { Plan (T 'Accounts, customers, suppliers:  the closing balance becomes the opening balance' 'الحسابات والعملاء والموردون: الرصيد الختامي يصبح افتتاحياً') }
+else { Plan (T 'Accounts, customers, suppliers:  balances left as they are' 'الحسابات والعملاء والموردون: تبقى الأرصدة كما هي') }
+if ($V['stock'] -eq 'zero') { Plan (T 'Stock:  all quantities start from ZERO' 'المخزون: كل الكميات تبدأ من الصفر') }
+elseif ($V['stock'] -eq 'carry') { Plan (T 'Stock:  the quantity on hand becomes the opening quantity' 'المخزون: الكمية الحالية تصبح افتتاحية') }
+else { Plan (T 'Stock:  quantities left as they are' 'المخزون: تبقى الكميات كما هي') }
 if ($V['serial'] -eq 'restart') { Plan (T 'Document numbers:  start again from 1' 'أرقام المستندات: تبدأ من 1') }
 elseif ($V['serial'] -eq 'continue') { Plan (T ('Document numbers:  continue after the last document of ' + $src) 'أرقام المستندات: تكمل بعد آخر مستند في السنة القديمة') }
 else { Plan (T 'Document numbers:  left as they are (branchs is copied unchanged)' 'أرقام المستندات: تبقى كما هي (ينسخ branchs بدون تغيير)') }
@@ -425,6 +463,10 @@ if ($parts.Count -eq 0) { $parts = @('0') }
 Plan (T ('Rows emptied in the new database only:  ' + ($parts -join ', ')) 'صفوف تُحذف من القاعدة الجديدة فقط')
 Plan ((T 'Kept' 'يبقى') + ':  items ' + [long]$cnt['items'] * [int]($V['d_items'] -ne '1') + ', customers ' + [long]$cnt['customers'] * [int]($V['d_cust'] -ne '1') + ', suppliers ' + [long]$cnt['suppliers'] * [int]($V['d_supp'] -ne '1') + ', accounts ' + [long]$cnt['accounts'])
 if (($V['d_items'] -eq '1') -or ($V['d_cust'] -eq '1') -or ($V['d_supp'] -eq '1')) { Warn (T 'You ticked customers, suppliers or items: they will be EMPTY in the new year.' 'وضعت علامة على العملاء أو الموردين أو الأصناف: ستكون فارغة في السنة الجديدة.') }
+
+# zero balances beside documents that stay would not match them
+if (($V['bal'] -eq 'zero') -and ($V['d_acc'] -ne '1')) { Warn (T 'The balances start from zero but the vouchers stay in the new year, so the balances will not match them. Tick "Vouchers and journal entries" too, or choose "Leave as they are".' 'الأرصدة تبدأ من الصفر لكن السندات تبقى في السنة الجديدة، فلن تتطابق معها. ضع علامة على "السندات والقيود" أيضاً أو اختر "تركها كما هي".') }
+if (($V['stock'] -eq 'zero') -and (($V['d_sales'] -ne '1') -or ($V['d_purch'] -ne '1') -or ($V['d_sto'] -ne '1'))) { Warn (T 'The stock starts from zero but some invoices or stock movements stay in the new year, so the quantities will not match them. Tick sales, purchases and stock movements too, or choose "Leave as they are".' 'المخزون يبدأ من الصفر لكن بعض الفواتير أو حركات المخزون تبقى في السنة الجديدة، فلن تتطابق الكميات معها. ضع علامة على المبيعات والمشتريات وحركات المخزون أيضاً أو اختر "تركها كما هي".') }
 
 if ($V['stock'] -eq 'carry') {
     $n = [int](SqlVal ("SELECT COUNT(*) FROM (SELECT item_no, SUM(qty) q FROM dbo.whbins GROUP BY item_no) w LEFT JOIN (SELECT itemno, SUM(q) q FROM (" +
@@ -529,6 +571,10 @@ try {
     } elseif ($V['bal'] -eq 'zero') {
         Step (T 'Balances start from zero' 'الأرصدة تبدأ من الصفر')
         [void](Sql 'UPDATE dbo.accounts SET a_opnbal = 0, a_curbal = 0; UPDATE dbo.customers SET cu_opnbal = 0, cu_curbal = 0, cf_opnfcy = 0, cf_curfcy = 0; UPDATE dbo.suppliers SET su_opnbal = 0, su_curbal = 0, su_opnfcy = 0, cf_curfcy = 0;' $new)
+        # the foreign currency balances of the accounts, where this version has them
+        foreach ($x in @('fcopnbal', 'fccurbal', 'imopnbal', 'imcurbal')) {
+            if (SqlVal ('SELECT COL_LENGTH(N''dbo.accounts'', ' + (N $x) + ')') $new) { [void](Sql ('UPDATE dbo.accounts SET ' + (Q $x) + ' = 0 WHERE ' + (Q $x) + ' <> 0') $new) }
+        }
     }
 
     if ($V['stock'] -eq 'carry') {
@@ -630,6 +676,6 @@ try {
     if ($why -is [System.OperationCanceledException]) { throw $why }
     Stop-Bad ($why.Message + '   ' + (T 'The old year was not changed.' 'السنة القديمة لم تتغير.'))
 }
-Good ((T 'Done. The new year is ready' 'تم. السنة الجديدة جاهزة') + ':  ' + $new)
+Good ((T 'Done. The new year is ready' 'تم. السنة الجديدة جاهزة') + ':  ' + $yrName[$src] + '  -  ' + $year + '   ' + $new)
 Info (T 'Open TreeSoft, choose the new year and check a few balances. Do not run TreeSoft''s own "transfer balances" on top of this.' 'افتح تري سوفت واختر السنة الجديدة وراجع بعض الأرصدة. لا تشغل "نقل الأرصدة" من تري سوفت فوق ذلك.')
 #@EOF
