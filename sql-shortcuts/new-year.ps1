@@ -216,10 +216,15 @@ function Get-TaxMoves([string]$db, [DateTime]$s, [DateTime]$e) {
     if ($keys.Count -ne $tp.Count) { $res.Note = T 'The VAT periods (taxperiods) have the same number twice - not moved, correct them in TreeSoft.' 'فترات الضريبة فيها رقم مكرر - لم تُنقل، صححها من تري سوفت.'; return $res }
     $inside = @($tp | Where-Object { $a = D8 ([string]$_.a); $z = D8 ([string]$_.z); $a -and $z -and ($a -ge $s) -and ($z -le $e) })
     if ($inside.Count -gt 0) { $res.Note = T ('VAT periods already in the new year (' + $inside.Count + ' of ' + $tp.Count + ') - taxperiods is left as it is.') ('فترات ضريبة موجودة في السنة الجديدة - يبقى taxperiods كما هو.'); return $res }
-    $bad = @()
+    $bad = @(); $older = @()
+    # a database used for two years has the periods of both: only the last twelve
+    # months of each branch move, or the first quarter would be there twice
+    $mxz = @{}
+    foreach ($p in $tp) { $z = D8 ([string]$p.z); $b = [string]$p.b; if ($z -and ((-not $mxz.ContainsKey($b)) -or ($z -gt $mxz[$b]))) { $mxz[$b] = $z } }
     foreach ($p in $tp) {
         $a = D8 ([string]$p.a); $z = D8 ([string]$p.z)
         if ((-not $a) -or (-not $z) -or ($z -lt $a)) { $bad += [string]$p.n; continue }
+        if ($a -lt $mxz[[string]$p.b].AddDays(1).AddYears(-1)) { $older += [string]$p.n; continue }
         $na = Map-TaxDate $a $s
         if (-not $na) { $bad += [string]$p.n; continue }
         $nz = $na.AddDays(($z - $a).TotalDays)
@@ -229,6 +234,7 @@ function Get-TaxMoves([string]$db, [DateTime]$s, [DateTime]$e) {
         $res.Moves += @{ b = [string]$p.b; n = [int]$p.n; a = ([string]$p.a).Trim(); z = ([string]$p.z).Trim(); na = $na.ToString('yyyyMMdd'); nz = $nz.ToString('yyyyMMdd'); nm = ([string]$p.nm).Trim() }
     }
     if ($bad.Count -gt 0) { $res.Note = (T 'These VAT periods do not fit into the new year and stay as they are:' 'فترات ضريبة لا تقع في السنة الجديدة وتبقى كما هي:') + ' ' + ($bad -join ', ') }
+    if ($older.Count -gt 0) { if ($res.Note) { $res.Note += '   ' }; $res.Note += (T 'Older VAT periods stay as they are:' 'فترات ضريبة أقدم تبقى كما هي:') + ' ' + ($older -join ', ') }
     return $res
 }
 function Show8([string]$t) { $t = $t.Trim(); if ($t.Length -eq 8) { return $t.Insert(6, '-').Insert(4, '-') }; return $t }
@@ -358,18 +364,27 @@ foreach ($d in @($files | ForEach-Object { Split-Path -Parent ([string]$_.physic
 
 # the dates the new year accepts, from the row of the old year
 $row = @(SqlRows ('SELECT TOP 1 * FROM dbo.years WHERE comp_id = ' + (N $comp) + ' ORDER BY CASE WHEN yrcode = ' + (N $oldYear) + ' THEN 0 ELSE 1 END, yrcode DESC') $mst)
-$add = [int]$year - [int]$oldYear
-function Shift([string]$d, [int]$n) {
-    $o = [DateTime]::MinValue
-    if (-not [DateTime]::TryParseExact($d.Trim(), 'yyyyMMdd', [System.Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$o)) { return '' }
-    return $o.AddYears($n).ToString('yyyyMMdd')
-}
+# THE NEW YEAR GETS EXACTLY ITS OWN YEAR. The stored end of the old year says
+# nothing by itself: it is often made longer to go on working in it (TreeSoft's
+# own sample year is 2025-01-01 .. 2026-12-31), and adding years to such an end
+# once gave the year 2027 the dates of 2028. Only an old year that is EXACTLY one
+# year long keeps its months (April .. March); every other one gets 1 January ..
+# 31 December.
 $from = $year + '0101'; $to = $year + '1231'
+$yrNote = ''; $yrOdd = $false
 if (($row.Count -gt 0) -and ([string]$row[0].yrcode).Trim() -eq $oldYear) {
-    $e = Shift ([string]$row[0].calend) $add
-    if ($e -and ($e.Substring(0, 4) -eq $year -or $e.Substring(0, 4) -eq [string]([int]$year + 1))) {
-        $to = $e
-        $from = ([DateTime]::ParseExact($e, 'yyyyMMdd', [System.Globalization.CultureInfo]::InvariantCulture)).AddYears(-1).AddDays(1).ToString('yyyyMMdd')
+    $ys = D8 ([string]$row[0].calstart); $ye = D8 ([string]$row[0].calend)
+    if ($ys -and $ye) {
+        # (March .. 28 February written before a leap year counts as one year too)
+        $one = ($ye -eq $ys.AddYears(1).AddDays(-1)) -or (($ys.ToString('MMdd') -eq '0301') -and ($ye.ToString('MMdd') -eq '0228') -and ($ye -eq $ys.AddYears(1).AddDays(-2)))
+        if ($one -and (($ys.Year -eq [int]$oldYear) -or ($ye.Year -eq [int]$oldYear))) {
+            $ys = $ys.AddYears([int]$year - [int]$oldYear)
+            $from = $ys.ToString('yyyyMMdd'); $to = $ys.AddYears(1).AddDays(-1).ToString('yyyyMMdd')
+        } else {
+            $yrNote = T ('The old year is written as ' + (Show8 $row[0].calstart) + ' .. ' + (Show8 $row[0].calend) + ' (not one year of ' + $oldYear + '). The new year does not follow that: it gets 1 January to 31 December ' + $year + '.') ('السنة القديمة مسجلة ' + (Show8 $row[0].calstart) + ' .. ' + (Show8 $row[0].calend) + ' (ليست سنة ' + $oldYear + ' واحدة). السنة الجديدة لا تتبع ذلك: من 1 يناير إلى 31 ديسمبر ' + $year + '.')
+            # other months than January .. December: perhaps a fiscal year
+            $yrOdd = (($ys.ToString('MMdd') -ne '0101') -or ($ye.ToString('MMdd') -ne '1231'))
+        }
     }
 }
 
@@ -427,8 +442,17 @@ if ($who.Count -gt 0) { Warn ((T 'Still connected to the old year - what they sa
 
 Plan ('Company:  ' + $yrName[$src] + '   ' + $oldYear + '  ->  ' + $year + '  |  الشركة')
 Plan (T ('Backup:  ' + $src + '  ->  ' + $bak) 'نسخة احتياطية')
-Plan (T ('New database:  ' + $new + '   (' + [string][int]($bytes / 1MB) + ' MB)') 'قاعدة جديدة')
+# how big the new year will be: everything except the tables that are emptied
+$est = [long]0
+try {
+    $est = [long](SqlVal ("SELECT ISNULL(SUM(p.reserved_page_count), 0) * 8192 FROM sys.dm_db_partition_stats p WHERE OBJECT_NAME(p.object_id) NOT IN (N''" + (@($kill | ForEach-Object { ', ' + (N ([string]$_)) }) -join '') + ')') $src)
+    $est = [long]($est * 1.1) + 50MB
+} catch { $est = [long]0 }
+$sz = [string][int]($bytes / 1MB) + ' MB'
+if (($est -gt 0) -and ($est -lt $bytes)) { $sz = 'about ' + [string][int]($est / 1MB) + ' MB at the end, ' + $sz + ' while working' }
+Plan (T ('New database:  ' + $new + '   (' + $sz + ')') 'قاعدة جديدة')
 Plan (T ('Dates the new year accepts:  ' + $from.Insert(6, '-').Insert(4, '-') + '  ..  ' + $to.Insert(6, '-').Insert(4, '-')) 'التواريخ المقبولة في السنة الجديدة')
+if ($yrNote) { if ($yrOdd) { Warn $yrNote } else { Plan $yrNote } }
 Plan (T ('New line in ' + $mst + '.dbo.years:  company ' + $comp + ', year ' + $year + ', 12 monthly periods from ' + $from.Insert(6, '-').Insert(4, '-')) 'سطر جديد في جدول السنوات')
 $fromD = D8 $from; $toD = D8 $to
 $tax = Get-TaxMoves $src $fromD $toD
@@ -676,6 +700,101 @@ try {
     if ($why -is [System.OperationCanceledException]) { throw $why }
     Stop-Bad ($why.Message + '   ' + (T 'The old year was not changed.' 'السنة القديمة لم تتغير.'))
 }
+
+# ---- THE EMPTY SPACE GOES BACK TO WINDOWS. SQL Server keeps the file as big as it
+# was when rows are deleted, so a new year stayed as big as the old one. The year
+# is finished and saved here: whatever happens below, it stays good - a problem is
+# only reported, and Stop leaves the rest of the space where it is.
+function File-MB([string]$db) { return [long](SqlVal ('SELECT SUM(CAST(size AS bigint)) / 128 FROM sys.master_files WHERE database_id = DB_ID(' + (N $db) + ')')) }
+# one step on the new database. Somebody may already have opened it: a step never
+# waits for him for ever (the limit is set each time - a new connection forgets it)
+function Try-Step([string]$q, [string]$db, [int]$tries) {
+    for ($n = 1; ; $n++) {
+        try { [void](Sql ('SET LOCK_TIMEOUT 10000; ' + $q) $db); return } catch {
+            if (($n -ge $tries) -or (Asked)) { throw }
+            Start-Sleep -Seconds 5
+        }
+    }
+}
+function Asked { return (Test-Path -LiteralPath ($script:Out + '.cancel')) }
+$mbOld = [long]0; try { $mbOld = File-MB $new } catch { }
+$rm = ''
+$small = @()      # what could not be made smaller, said once at the end
+try {
+    Step (T 'Giving the empty space back to Windows' 'إعادة المساحة الفارغة إلى ويندوز')
+    # a log that nothing reads yet: in SIMPLE it can be cut (put back below)
+    $rm = [string](SqlVal ('SELECT recovery_model_desc FROM sys.databases WHERE name = ' + (N $new)))
+    if ($rm -ne 'SIMPLE') { [void](Sql ('ALTER DATABASE ' + (Q $new) + ' SET RECOVERY SIMPLE')) }
+    # a table without a clustered index keeps its pages after DELETE
+    foreach ($x in (SqlRows "SELECT QUOTENAME(OBJECT_SCHEMA_NAME(t.object_id)) + N'.' + QUOTENAME(t.name) AS t FROM sys.tables t JOIN sys.dm_db_partition_stats p ON p.object_id = t.object_id GROUP BY t.object_id, t.name HAVING SUM(CASE WHEN p.index_id IN (0, 1) THEN p.row_count ELSE 0 END) = 0 AND SUM(p.reserved_page_count) > 64" $new)) {
+        try { Try-Step ('ALTER TABLE ' + $x.t + ' REBUILD') $new 1 } catch { }
+    }
+    # big tables are given free in the background, a moment after the commit
+    for ($k = 0; ($k -lt 120) -and (-not (Asked)); $k++) {
+        if ([long](SqlVal "SELECT COUNT(*) FROM sys.allocation_units WHERE type = 0" $new) -eq 0) { break }
+        Start-Sleep -Milliseconds 500
+    }
+} catch { $small += $_.Exception.GetBaseException().Message }
+# ---- the data files, each by itself
+$df = @()
+try { $df = @(SqlRows "SELECT name, CAST(size AS bigint) / 128 AS mb, CAST(FILEPROPERTY(name, 'SpaceUsed') AS bigint) / 128 AS used FROM sys.database_files WHERE type = 0 ORDER BY file_id" $new) } catch { $small += $_.Exception.GetBaseException().Message }
+foreach ($x in $df) {
+    try {
+        $cur = [long]$x.mb
+        # room for the first weeks, so that the file does not have to grow at once
+        $goal = [long][Math]::Ceiling([double]$x.used * 1.1) + 50
+        $all = $cur - $goal; $first = $cur
+        # in pieces, so that Stop works and the bar moves
+        while (($cur - $goal) -gt 10) {
+            if (Asked) { break }
+            $next = [Math]::Max($goal, $cur - 512)
+            Try-Step ('DBCC SHRINKFILE (' + (N ([string]$x.name)) + ', ' + $next + ') WITH NO_INFOMSGS') $new 4
+            $was = $cur
+            $cur = [long](SqlVal ('SELECT CAST(size AS bigint) / 128 FROM sys.database_files WHERE name = ' + (N ([string]$x.name))) $new)
+            Progress ($first - $cur) $all
+            if ($cur -ge $was) { break }
+        }
+    } catch { $small += ([string]$x.name + ': ' + $_.Exception.GetBaseException().Message) }
+}
+# ---- moving the last pages forward mixes them up: put the bigger indexes in order
+# (not the giant ones, one of those could take an hour; the year works without it)
+try {
+    $t0 = Get-Date
+    $did = [int](SqlVal 'SELECT DB_ID()' $new)
+    foreach ($x in (SqlRows ("SELECT QUOTENAME(OBJECT_SCHEMA_NAME(s.object_id)) + N'.' + QUOTENAME(OBJECT_NAME(s.object_id)) AS t, QUOTENAME(i.name) AS i FROM sys.dm_db_index_physical_stats(" + $did + ", NULL, NULL, NULL, 'LIMITED') s JOIN sys.indexes i ON i.object_id = s.object_id AND i.index_id = s.index_id" +
+        " WHERE s.index_id > 0 AND s.page_count BETWEEN 500 AND 65536 AND s.avg_fragmentation_in_percent > 20 AND i.is_disabled = 0 ORDER BY s.page_count DESC") $new)) {
+        if ((Asked) -or (((Get-Date) - $t0).TotalMinutes -gt 5)) { break }
+        try { Try-Step ('ALTER INDEX ' + $x.i + ' ON ' + $x.t + ' REORGANIZE') $new 1 } catch { }
+    }
+} catch { }
+# ---- the log: only the part behind the place written last can be cut, and the
+# first try often just moves that place to the front - so up to five tries
+try {
+    foreach ($x in (SqlRows 'SELECT name, CAST(size AS bigint) / 128 AS mb FROM sys.database_files WHERE type = 1' $new)) {
+        $cur = [long]$x.mb
+        for ($k = 0; ($k -lt 5) -and ($cur -gt 80); $k++) {
+            [void](Sql 'CHECKPOINT' $new)
+            [void](Sql ('DBCC SHRINKFILE (' + (N ([string]$x.name)) + ', 64) WITH NO_INFOMSGS') $new)
+            $cur = [long](SqlVal ('SELECT CAST(size AS bigint) / 128 FROM sys.database_files WHERE name = ' + (N ([string]$x.name))) $new)
+        }
+        if ($cur -gt 1024) { $small += ([string]$x.name + ' ' + $cur + ' MB (' + [string](SqlVal ('SELECT log_reuse_wait_desc FROM sys.databases WHERE name = ' + (N $new))) + ')') }
+    }
+} catch { $small += $_.Exception.GetBaseException().Message }
+if ($small.Count -gt 0) { Warn ((T 'The new year is ready and complete, but not all of its empty space could be given back:' 'السنة الجديدة جاهزة ومكتملة، لكن تعذرت إعادة كل المساحة الفارغة:') + ' ' + ($small -join '   '))
+    Info ((T 'Perhaps somebody already had it open. To finish later: close TreeSoft everywhere, then run this in the Query window:' 'ربما كان أحدهم قد فتحها. للإكمال لاحقاً: أغلق تري سوفت على كل الأجهزة ثم نفذ هذا في نافذة الاستعلام:') + '  DBCC SHRINKDATABASE (' + (Q $new) + ', 10)') }
+if ($rm -and ($rm -ne 'SIMPLE')) {
+    try { [void](Sql ('ALTER DATABASE ' + (Q $new) + ' SET RECOVERY ' + $rm)) } catch { Warn ('RECOVERY ' + $rm + ': ' + $_.Exception.GetBaseException().Message) }
+}
+try {
+    $mbNew = File-MB $new
+    if ($mbOld -gt 0) { Info ('    ' + $new + ':  ' + $mbOld + ' MB  ->  ' + $mbNew + ' MB') }
+    if (Asked) { Warn (T 'Stopped while making the file smaller. The new year itself is complete.' 'تم الإيقاف أثناء تصغير الملف. السنة الجديدة نفسها مكتملة.') }
+    if ($mbNew -gt 500) {
+        $big = @(SqlRows 'SELECT TOP 5 OBJECT_NAME(object_id) AS n, SUM(reserved_page_count) / 128 AS mb FROM sys.dm_db_partition_stats GROUP BY object_id HAVING SUM(reserved_page_count) / 128 >= 50 ORDER BY 2 DESC' $new | ForEach-Object { [string]$_.n + ' ' + [string]$_.mb + ' MB' })
+        if ($big.Count -gt 0) { Info ((T 'What still takes the most space (it stays in the new year):' 'أكثر ما يشغل المساحة (يبقى في السنة الجديدة):') + ' ' + ($big -join ', ')) }
+    }
+} catch { }
+
 Good ((T 'Done. The new year is ready' 'تم. السنة الجديدة جاهزة') + ':  ' + $yrName[$src] + '  -  ' + $year + '   ' + $new)
 Info (T 'Open TreeSoft, choose the new year and check a few balances. Do not run TreeSoft''s own "transfer balances" on top of this.' 'افتح تري سوفت واختر السنة الجديدة وراجع بعض الأرصدة. لا تشغل "نقل الأرصدة" من تري سوفت فوق ذلك.')
 #@EOF
