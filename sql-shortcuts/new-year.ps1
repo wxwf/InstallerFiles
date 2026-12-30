@@ -39,30 +39,6 @@
 #  A table in dbmstr.tbl_to_copy (TreeSoft's own list of what a new year keeps)
 #  is never emptied, except customers / suppliers / items by their own boxes.
 # =============================================================================
-$names = @{
-    d_sales = 'Sales invoices|المبيعات'; d_purch = 'Purchases|المشتريات'; d_pos = 'Point of sale|نقاط البيع'
-    d_sto = 'Stock movements|حركات المخزون'; d_acc = 'Vouchers and entries|السندات والقيود'; d_offer = 'Quotations|عروض الأسعار'
-    d_ttk = 'Item orders|طلبات الأصناف'; d_shift = 'Cashier shifts|ورديات الكاشير'; d_misc = 'Notifications, reports|التنبيهات والتقارير'
-    d_hist = 'History log|سجل التعديلات'; d_esend = 'E-invoice send log|سجل الفواتير الإلكترونية'; d_cust = 'Customers|العملاء'
-    d_supp = 'Suppliers|الموردون'; d_items = 'Items|الأصناف'
-}
-$order = @('d_sales', 'd_purch', 'd_pos', 'd_sto', 'd_acc', 'd_offer', 'd_ttk', 'd_shift', 'd_misc', 'd_hist', 'd_esend', 'd_cust', 'd_supp', 'd_items')
-# the rows of every table of a database
-function Get-Counts([string]$db) {
-    $c = @{}
-    foreach ($r in (SqlRows 'SELECT t.name, SUM(p.rows) AS n FROM sys.tables t JOIN sys.partitions p ON p.object_id = t.object_id AND p.index_id IN (0, 1) GROUP BY t.name' $db)) { $c[[string]$r.name] = [long]$r.n }
-    return $c
-}
-# one line per box: its tables and how many rows each has in the chosen year
-function Show-Groups([hashtable]$cnt, [string]$prefix) {
-    foreach ($g in $order) {
-        $p = @()
-        foreach ($t in $groups[$g].Split(',')) { if ($cnt.ContainsKey($t)) { $p += ($t + ' ' + $cnt[$t]) } }
-        if ($p.Count -eq 0) { $p = @(T '(not in this version)' '(غير موجود في هذه النسخة)') }
-        $n = $names[$g].Split('|')
-        Info ($prefix + (T $n[0] $n[1]) + ':  ' + ($p -join ', '))
-    }
-}
 $groups = @{
     d_sales = 'sales_dtl,sales_hdr,d_sales_dtl,d_sales_hdr'
     d_purch = 'pu_dtl,pu_hdr,d_pu_dtl,d_pu_hdr'
@@ -82,6 +58,26 @@ $groups = @{
 
 # every year database: db + company (2 digits) + y + year (4 digits)
 $years = @(SqlRows "SELECT name FROM sys.databases WHERE name LIKE N'db[0-9][0-9]y[0-9][0-9][0-9][0-9]' ORDER BY RIGHT(name, 4) DESC, name" | ForEach-Object { [string]$_.name })
+
+# TREESOFT'S DATABASES CLOSE THEMSELVES when nobody is connected (AUTO_CLOSE). The one
+# connection of the runner goes from database to database, so each step started the
+# year again and closed it again: slow on a big year, and every start is a small risk.
+# An idle connection keeps a database open until this program ends.
+$keepers = New-Object System.Collections.ArrayList
+function Keep-Open([string]$db) {
+    try {
+        $b = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
+        $b['Data Source'] = $env:TSC_SERVER
+        $b['Initial Catalog'] = $db
+        $b['Pooling'] = $false
+        $b['Connect Timeout'] = 20
+        $b['Application Name'] = 'SQL Manager shortcut'
+        if ($env:TSC_WIN -eq '1') { $b['Integrated Security'] = $true } else { $b['User ID'] = $env:TSC_USER; $b['Password'] = [string]$env:TSC_PWD }
+        $kc = New-Object System.Data.SqlClient.SqlConnection($b.ConnectionString)
+        $kc.Open()
+        [void]$keepers.Add($kc)
+    } catch { }
+}
 
 # the master database of a year: named in the ServerSetting.txt of its folder,
 # otherwise dbmstr
@@ -190,7 +186,7 @@ function Fix-Lines($fix, [hashtable]$nm, [hashtable]$bn) {
 #     last day of a month stays the last day; only when none is in it yet;
 #   * the year database's own old copy of dbo.years gets the new year's line too.
 #  Dates that belong to the data itself stay as they are (offers, price
-#  promotions, item expiry, the e-invoice start date) - see Show-KeptDates.
+#  promotions, item expiry, the e-invoice start date).
 # =============================================================================
 function Map-TaxDate([DateTime]$d, [DateTime]$s) {
     $last = ($d.Day -eq [DateTime]::DaysInMonth($d.Year, $d.Month))
@@ -271,26 +267,6 @@ function Get-Links([string]$db, [string]$y) {
 function Link-Heads($l) { return (@($l | ForEach-Object { $h = $_.o; if ($_.n) { $h = $h.Substring(0, $h.Length - 4) }; $_.t + '|' + $_.id + '|' + $_.s + '|' + $h } | Sort-Object -CaseSensitive) -join "`n") }
 function Link-Name($x) { return '    ' + $x.t + '   ' + ($x.id + ' ' + $x.s).Trim() + [string][char]0x200E + ':  ' }
 function Show8([string]$t) { $t = $t.Trim(); if ($t.Length -eq 8) { return $t.Insert(6, '-').Insert(4, '-') }; return $t }
-# dates that belong to the data and are NOT changed - said in the plan, so
-# nothing is a surprise later
-function Show-KeptDates([string]$db, [string]$f8) {
-    $p = @()
-    try {
-        if (SqlVal "SELECT COL_LENGTH(N'dbo.items_offer', N'EndDate')" $db) {
-            $n = [long](SqlVal ('SELECT COUNT(*) FROM dbo.items_offer WHERE EndDate < CONVERT(date, ' + (N $f8) + ', 112)') $db)
-            if ($n -gt 0) { $p += ((T 'item offers that ended before the new year' 'عروض أصناف انتهت قبل السنة الجديدة') + ' (items_offer) ' + $n) }
-        }
-        foreach ($t in @('brprices', 'delvrprices')) {
-            if (SqlVal ('SELECT COL_LENGTH(N''dbo.' + $t + ''', N''prm_end'')') $db) {
-                $n = [long](SqlVal ('SELECT COUNT(*) FROM dbo.' + (Q $t) + ' WHERE prm_end LIKE N''[12][0-9][0-9][0-9][01][0-9][0-3][0-9]'' AND prm_end < ' + (N $f8)) $db)
-                if ($n -gt 0) { $p += ((T 'price promotions that ended before the new year' 'عروض أسعار انتهت قبل السنة الجديدة') + ' (' + $t + ') ' + $n) }
-            }
-        }
-    } catch { }
-    Plan (T 'Not changed (they belong to the data): item offers and price promotions with their own dates, item expiry dates, the e-invoice start date (companys), creation / last-login stamps.' 'لا يتغير (تخص البيانات): عروض الأصناف والأسعار بتواريخها، تواريخ انتهاء الأصناف، تاريخ بدء الفوترة الإلكترونية، تواريخ الإنشاء وآخر دخول.')
-    if ($p.Count -gt 0) { Plan ('    ' + ($p -join ',  ')) }
-}
-
 # "05=1001, 02/04=50001" -> one entry per branch and type: key 'branch|type' = first number
 function Read-Fix([string]$s, [string]$db) {
     $out = New-Object System.Collections.Specialized.OrderedDictionary
@@ -330,8 +306,6 @@ if ($Phase -eq 'Init') {
         Set-Field 'bak' $b
     }
     Info ('Company:  ' + $yrName[$cur] + '   ' + $cur + '  |  الشركة')
-    Info ((T 'Tables of each box, with their rows in' 'جداول كل خيار وعدد صفوفها في') + ' ' + $cur + ':')
-    try { Show-Groups (Get-Counts $cur) '    ' } catch { }
     try { Show-Numbers $cur } catch { }
     return
 }
@@ -354,8 +328,10 @@ if ($newer.Count -gt 0) { Warn ((T 'This company has a newer year than the one y
 if ([int]$year -gt [int]$src.Substring(5) + 1) { Warn ((T 'The new year is not the year right after' 'السنة الجديدة ليست السنة التالية مباشرة لـ') + ' ' + $src.Substring(5)) }
 $st = [string](SqlVal ('SELECT state_desc FROM sys.databases WHERE name = ' + (N $src)))
 if ($st -ne 'ONLINE') { Stop-Bad ((T 'This database is not ONLINE, repair it first with "Fix SQL problems":' 'هذه القاعدة ليست ONLINE، أصلحها أولاً من "إصلاح مشاكل SQL":') + ' ' + $src + ' (' + $st + ')') }
+Keep-Open $src
 if (-not (SqlVal "SELECT OBJECT_ID(N'dbo.accounts')" $src)) { Stop-Bad ((T 'This does not look like a TreeSoft year:' 'لا تبدو هذه قاعدة سنة لتري سوفت:') + ' ' + $src) }
 $mst = Get-Master $src
+if ($mst) { Keep-Open $mst }
 if ((-not $mst) -or (-not (SqlVal "SELECT OBJECT_ID(N'dbo.years')" $mst))) { Stop-Bad (T 'The master database (dbmstr) with the list of years was not found, so TreeSoft could not open the new year.' 'لم يتم العثور على القاعدة الرئيسية (dbmstr) التي فيها قائمة السنوات، فلن يستطيع تري سوفت فتح السنة الجديدة.') }
 if ([int](SqlVal ('SELECT COUNT(*) FROM dbo.years WHERE comp_id = ' + (N $comp) + ' AND yrcode = ' + (N $year)) $mst) -gt 0) { Stop-Bad ((T 'This year is already in the list of years of' 'هذه السنة موجودة في قائمة السنوات في') + ' ' + $mst) }
 if ([string](SqlVal "SELECT CAST(DATABASEPROPERTYEX(DB_NAME(), 'Updateability') AS nvarchar(30))" $mst) -ne 'READ_WRITE') { Stop-Bad ($mst + ': READ ONLY') }
@@ -445,29 +421,11 @@ if ($fix.Count -gt 0) {
     }
 }
 
-# DOCUMENTS OF THE NEW YEAR ALREADY IN THE OLD ONE stay there only: they are
-# emptied from the new copy with the rest of their box
-$late = @()
-foreach ($d in @(@('sales_hdr', 'invmdate'), @('pu_hdr', 'invmdate'), @('acc_hdr', 'a_mdate'), @('sto_hdr', 'trmdate'), @('salofr_hdr', 'invmdate'), @('ttk_hdr', 'ttmdate'))) {
-    if (SqlVal ('SELECT COL_LENGTH(N''dbo.' + $d[0] + ''', N''' + $d[1] + ''')') $src) {
-        $n = [long](SqlVal ('SELECT COUNT(*) FROM dbo.' + (Q $d[0]) + ' WHERE ' + (Q $d[1]) + ' >= ' + (N $from)) $src)
-        if ($n -gt 0) { $late += ($d[0] + ' ' + $n) }
-    }
-}
-foreach ($d in @('pos_hdr', 'r_pos_hdr')) {
-    if (SqlVal ('SELECT COL_LENGTH(N''dbo.' + $d + ''', N''date'')') $src) {
-        $n = [long](SqlVal ('SELECT COUNT(*) FROM dbo.' + (Q $d) + ' WHERE [date] >= CONVERT(datetime, ' + (N $from) + ', 112)') $src)
-        if ($n -gt 0) { $late += ($d + ' ' + $n) }
-    }
-}
-if ($late.Count -gt 0) { Warn ((T ('The old year already has documents dated ' + $from.Insert(6, '-').Insert(4, '-') + ' or later. They stay ONLY in the old year - move them yourself if they belong to the new one:') ('في السنة القديمة مستندات بتاريخ السنة الجديدة أو بعدها. ستبقى في السنة القديمة فقط - انقلها بنفسك إن كانت تخص السنة الجديدة:')) + ' ' + ($late -join ', ')) }
-
-# e-invoices the old year has not got accepted yet
-if (SqlVal "SELECT COL_LENGTH(N'dbo.pos_esend', N'zatka_status')" $src) {
-    $n = [long](SqlVal 'SELECT COUNT(*) FROM dbo.pos_esend WHERE ISNULL(zatka_status, 0) = 0' $src)
-    if ($n -gt 0) { Warn ((T 'E-invoices in the old year not marked as accepted by ZATCA (pos_esend). Send them from the old year:' 'فواتير إلكترونية في السنة القديمة غير معلمة كمقبولة من الهيئة (pos_esend). أرسلها من السنة القديمة:') + ' ' + $n) }
-}
-
+# THE TABLES OF THE OLD YEAR ARE NOT SEARCHED HERE (owner, Dec 2026: "no need to read
+# the tables and check pos_esend"): counting in pos_esend alone read the XML of every
+# e-invoice. Only small lists and SQL Server's own row counts are used. Two options that
+# are off by default still read documents, because the numbers would be wrong without it:
+# "Fixed first numbers" with a box not ticked, and carrying the stock over.
 # who still works in the old year: what they save from now on is not copied
 $who = @(SqlRows ("SELECT DISTINCT ISNULL(s.host_name, N'?') AS h FROM sys.sysprocesses x JOIN sys.dm_exec_sessions s ON s.session_id = x.spid" +
     " WHERE x.spid <> @@SPID AND x.dbid = DB_ID(" + (N $src) + ") AND ISNULL(s.program_name, N'') NOT LIKE N'SQL Manager%'"))
@@ -496,7 +454,8 @@ if ($tax.Moves.Count -gt 0) {
 if ($tax.Note) { Plan ('    ' + $tax.Note) }
 $yCopy = [bool](SqlVal "SELECT OBJECT_ID(N'dbo.years', N'U')" $src)
 if ($yCopy) { Plan (T ('The old copy of the list of years inside ' + $new + ' gets the same new line.') ('النسخة القديمة من قائمة السنوات داخل القاعدة الجديدة تأخذ نفس السطر.')) }
-Show-KeptDates $src $from
+# dates that belong to the data are NOT changed - said, so nothing is a surprise later
+Plan (T 'Not changed (they belong to the data): item offers and price promotions with their own dates, item expiry dates, the e-invoice start date (companys), creation / last-login stamps.' 'لا يتغير (تخص البيانات): عروض الأصناف والأسعار بتواريخها، تواريخ انتهاء الأصناف، تاريخ بدء الفوترة الإلكترونية، تواريخ الإنشاء وآخر دخول.')
 # ---- server and server_links: every row as it is now and as it will be
 $lnk = @(Get-Links $src $year)
 if ($lnk.Count -gt 0) {
@@ -546,7 +505,8 @@ if (($V['d_items'] -eq '1') -or ($V['d_cust'] -eq '1') -or ($V['d_supp'] -eq '1'
 if (($V['bal'] -eq 'zero') -and ($V['d_acc'] -ne '1')) { Warn (T 'The balances start from zero but the vouchers stay in the new year, so the balances will not match them. Tick "Vouchers and journal entries" too, or choose "Leave as they are".' 'الأرصدة تبدأ من الصفر لكن السندات تبقى في السنة الجديدة، فلن تتطابق معها. ضع علامة على "السندات والقيود" أيضاً أو اختر "تركها كما هي".') }
 if (($V['stock'] -eq 'zero') -and (($V['d_sales'] -ne '1') -or ($V['d_purch'] -ne '1') -or ($V['d_sto'] -ne '1'))) { Warn (T 'The stock starts from zero but some invoices or stock movements stay in the new year, so the quantities will not match them. Tick sales, purchases and stock movements too, or choose "Leave as they are".' 'المخزون يبدأ من الصفر لكن بعض الفواتير أو حركات المخزون تبقى في السنة الجديدة، فلن تتطابق الكميات معها. ضع علامة على المبيعات والمشتريات وحركات المخزون أيضاً أو اختر "تركها كما هي".') }
 
-if ($V['stock'] -eq 'carry') {
+# (once, before the question - not again when the work starts)
+if (($V['stock'] -eq 'carry') -and ($Phase -ne 'Run')) {
     $n = [int](SqlVal ("SELECT COUNT(*) FROM (SELECT item_no, SUM(qty) q FROM dbo.whbins GROUP BY item_no) w LEFT JOIN (SELECT itemno, SUM(q) q FROM (" +
         " SELECT itemno, CASE WHEN invtype IN ('06','07') THEN qty*pkqty ELSE -qty*pkqty END q FROM dbo.pu_dtl UNION ALL" +
         " SELECT itemno, CASE WHEN invtype IN ('14','15') THEN qty*pkqty ELSE -qty*pkqty END FROM dbo.sales_dtl UNION ALL" +
@@ -557,6 +517,52 @@ if ($V['stock'] -eq 'carry') {
 }
 if ($Phase -ne 'Run') { return }
 
+# =============================================================================
+#  EMPTYING A HEADER TABLE AT ONCE. SQL Server refuses TRUNCATE for a table that
+#  another one points to (sales_dtl -> sales_hdr), and DELETE takes the invoices one
+#  by one: minutes for a busy shop, and a log of gigabytes. The details are emptied
+#  first, so nothing points to the header any more: the links are taken off, the
+#  table is emptied at once and the same links are put back - in the transaction of
+#  the new year. Fk-Sign compares every link of the database before and after.
+# =============================================================================
+$fkQ = 'SELECT f.object_id AS id, f.name AS n, OBJECT_SCHEMA_NAME(f.parent_object_id) AS cs, OBJECT_NAME(f.parent_object_id) AS c, OBJECT_SCHEMA_NAME(f.referenced_object_id) AS ps, OBJECT_NAME(f.referenced_object_id) AS p,' +
+    ' CAST(f.delete_referential_action AS int) AS d, CAST(f.update_referential_action AS int) AS u, CAST(f.is_disabled AS int) AS dis, CAST(f.is_not_trusted AS int) AS nt, CAST(f.is_not_for_replication AS int) AS nr,' +
+    ' k.constraint_column_id AS o, COL_NAME(k.parent_object_id, k.parent_column_id) AS cc, COL_NAME(k.referenced_object_id, k.referenced_column_id) AS pc' +
+    ' FROM sys.foreign_keys f JOIN sys.foreign_key_columns k ON k.constraint_object_id = f.object_id'
+function Fk-Sign([string]$db) {
+    return (@(SqlRows $fkQ $db | ForEach-Object { @($_.n, $_.cs, $_.c, $_.ps, $_.p, $_.d, $_.u, $_.dis, $_.nt, $_.nr, $_.o, $_.cc, $_.pc) -join '|' } | Sort-Object -CaseSensitive) -join "`n")
+}
+# $true = the table is empty now; $false = nothing was done, it needs DELETE
+function Empty-AtOnce([string]$t, [string]$db) {
+    $me = "OBJECT_ID(N'dbo." + $t + "')"
+    # a running number would start again; an indexed view or a note on a link would be lost
+    if (SqlVal ('SELECT TOP 1 1 FROM sys.identity_columns WHERE object_id = ' + $me) $db) { return $false }
+    # (a trigger that watches changes of the structure must not see this either)
+    if (SqlVal 'SELECT TOP 1 1 FROM sys.triggers WHERE parent_class = 0 AND is_disabled = 0' $db) { return $false }
+    if (SqlVal 'SELECT TOP 1 1 FROM sys.indexes i JOIN sys.views v ON v.object_id = i.object_id' $db) { return $false }
+    if (SqlVal ('SELECT TOP 1 1 FROM sys.extended_properties e JOIN sys.foreign_keys f ON f.object_id = e.major_id WHERE e.class = 1 AND f.referenced_object_id = ' + $me) $db) { return $false }
+    $k = @(SqlRows ($fkQ + ' WHERE f.referenced_object_id = ' + $me + ' ORDER BY f.object_id, k.constraint_column_id') $db)
+    if ($k.Count -eq 0) { return $false }
+    $ids = @($k | ForEach-Object { [int]$_.id } | Sort-Object -Unique)
+    $off = @(); $on = @()
+    $act = @('NO ACTION', 'CASCADE', 'SET NULL', 'SET DEFAULT')
+    foreach ($id in $ids) {
+        $l = @($k | Where-Object { [int]$_.id -eq $id }); $f = $l[0]
+        $ch = (Q ([string]$f.cs)) + '.' + (Q ([string]$f.c))
+        # something still points here: only DELETE knows what to do with it
+        if (SqlVal ('SELECT TOP 1 1 FROM ' + $ch) $db) { return $false }
+        $off += 'ALTER TABLE ' + $ch + ' DROP CONSTRAINT ' + (Q ([string]$f.n))
+        $chk = 'CHECK'; if ([int]$f.nt -eq 1) { $chk = 'NOCHECK' }
+        $x = 'ALTER TABLE ' + $ch + ' WITH ' + $chk + ' ADD CONSTRAINT ' + (Q ([string]$f.n)) + ' FOREIGN KEY (' + (@($l | ForEach-Object { Q ([string]$_.cc) }) -join ', ') + ') REFERENCES ' + (Q ([string]$f.ps)) + '.' + (Q ([string]$f.p)) + ' (' + (@($l | ForEach-Object { Q ([string]$_.pc) }) -join ', ') + ')' +
+            ' ON DELETE ' + $act[[int]$f.d] + ' ON UPDATE ' + $act[[int]$f.u]
+        if ([int]$f.nr -eq 1) { $x += ' NOT FOR REPLICATION' }
+        $on += $x
+        if ([int]$f.dis -eq 1) { $on += 'ALTER TABLE ' + $ch + ' NOCHECK CONSTRAINT ' + (Q ([string]$f.n)) }
+    }
+    [void](Sql ('IF DB_NAME() <> ' + (N $db) + " RAISERROR('wrong database', 16, 1) ELSE BEGIN " + ($off -join '; ') + '; TRUNCATE TABLE dbo.' + (Q $t) + '; ' + ($on -join '; ') + '; END') $db)
+    return $true
+}
+
 # ------------------------------------------------------------------------ RUN
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $bf = $bak + '\' + $src + '_before-' + $year + '_' + $stamp + '.bak'
@@ -566,12 +572,14 @@ if ($Local) {
     Grant-Sql $bak
 } else { try { [void](Sql ('EXEC master.dbo.xp_create_subdir ' + (N $bak))) } catch { } }
 [void](Sql ('BACKUP DATABASE ' + (Q $src) + ' TO DISK = ' + (N $bf) + ' WITH COPY_ONLY, INIT, CHECKSUM'))
-[void](Sql ('RESTORE VERIFYONLY FROM DISK = ' + (N $bf) + ' WITH CHECKSUM'))
+# (no RESTORE VERIFYONLY: the restore below reads the whole backup WITH CHECKSUM
+# anyway - reading it twice only takes time)
 Info ('    ' + $bf)
 Stop-IfAsked
 
 Step ((T 'Creating the new database' 'إنشاء القاعدة الجديدة') + ':  ' + $new)
 $mv = @()
+$made = @()
 $i = 0
 $ren = @()
 foreach ($f in $files) {
@@ -582,13 +590,31 @@ foreach ($f in $files) {
     if ([string]$seen[0].name -ne [string]$f.name) { $base += '_' + $i; if ([int]$f.type -eq 0) { $ext = '.ndf' } }
     $p = $dir + '\' + $base + $ext
     for ($k = 2; Server-HasFile $p; $k++) { $p = $dir + '\' + $base + '_' + $k + $ext }
+    $made += $p
     $mv += 'MOVE ' + (N ([string]$f.name)) + ' TO ' + (N $p)
     if ([string]$f.name -ne $base) { $ren += 'ALTER DATABASE ' + (Q $new) + ' MODIFY FILE (NAME = ' + (N ([string]$f.name)) + ', NEWNAME = ' + (N $base) + ')' }
     Info ('    ' + $p)
 }
 # no REPLACE: SQL Server itself refuses to write over an existing database
-[void](Sql ('RESTORE DATABASE ' + (Q $new) + ' FROM DISK = ' + (N $bf) + ' WITH ' + ($mv -join ', ') + ', CHECKSUM, RECOVERY'))
+# (looked at again: the backup took a while, and somebody else may have opened the same year)
+if (SqlVal ('SELECT DB_ID(' + (N $new) + ')')) { Stop-Bad ((T 'Somebody else opened this year in the meantime. It is not touched - do NOT delete it:' 'قام شخص آخر بفتح هذه السنة في هذه الأثناء. لن يتم المساس بها - لا تحذفها:') + ' ' + $new) }
+try {
+    [void](Sql ('RESTORE DATABASE ' + (Q $new) + ' FROM DISK = ' + (N $bf) + ' WITH ' + ($mv -join ', ') + ', CHECKSUM, RECOVERY'))
+} catch {
+    $why = $_.Exception.GetBaseException()
+    # 1801 / 3101 / 3102 / 3154 / 3159: the database is somebody else's, not this unfinished copy
+    $other = $false
+    if ($why -is [System.Data.SqlClient.SqlException]) { foreach ($e in $why.Errors) { if (@(1801, 3101, 3102, 3154, 3159) -contains [int]$e.Number) { $other = $true } } }
+    $why = $why.Message
+    Close-Conn
+    $st = ''
+    if (-not $other) { try { $st = [string](SqlVal ('SELECT state_desc FROM sys.databases WHERE name = ' + (N $new))) } catch { } }
+    if ($st -eq 'RESTORING') { Warn ((T 'The copy broke off in the middle (disk full or a damaged backup?). This unfinished copy has nothing of its own and must be removed before the next try, in the Query window:' 'توقف النسخ في منتصفه (القرص ممتلئ أو النسخة الاحتياطية تالفة؟). هذه النسخة غير المكتملة ليس فيها شيء خاص بها ويجب حذفها قبل المحاولة التالية من نافذة الاستعلام:') + '  DROP DATABASE ' + (Q $new))
+        Warn ((T 'Then delete these files if they are still there - SQL Server leaves them on the disk:' 'ثم احذف هذه الملفات إن كانت ما زالت موجودة - يتركها SQL Server على القرص:') + '  ' + ($made -join '   ')) }
+    Stop-Bad ($why + '   ' + (T 'The old year was not changed.' 'السنة القديمة لم تتغير.'))
+}
 
+Keep-Open $new
 $inTran = $false
 try {
     foreach ($x in $ren) { try { [void](Sql $x) } catch { } }
@@ -626,14 +652,16 @@ try {
     $before = @{}
     foreach ($r in (SqlRows $rowsQ $new)) { $before[[string]$r.name] = [long]$r.n }
     $done = 0
+    $links = Fk-Sign $new
     foreach ($t in $kill) {
         $done++
         if ($before[$t] -gt 0) {
-            [void](Sql ("IF DB_NAME() <> " + (N $new) + " RAISERROR('wrong database', 16, 1) ELSE IF EXISTS (SELECT * FROM sys.foreign_keys WHERE referenced_object_id = OBJECT_ID(N'dbo." + $t + "')) DELETE FROM dbo." + (Q $t) + ' ELSE TRUNCATE TABLE dbo.' + (Q $t)) $new)
+            if (-not (Empty-AtOnce $t $new)) { [void](Sql ("IF DB_NAME() <> " + (N $new) + " RAISERROR('wrong database', 16, 1) ELSE IF EXISTS (SELECT * FROM sys.foreign_keys WHERE referenced_object_id = OBJECT_ID(N'dbo." + $t + "')) DELETE FROM dbo." + (Q $t) + ' ELSE TRUNCATE TABLE dbo.' + (Q $t)) $new) }
             Info ('    ' + $t + '   -' + $before[$t])
         }
         Progress $done $kill.Count
     }
+    if ((Fk-Sign $new) -cne $links) { Stop-Bad (T 'Safety check: the links between the tables are not the same as before.' 'فحص الأمان: الروابط بين الجداول ليست كما كانت.') }
 
     if ($V['bal'] -eq 'carry') {
         Step (T 'Opening balances' 'الأرصدة الافتتاحية')
@@ -831,8 +859,8 @@ try {
     $t0 = Get-Date
     $did = [int](SqlVal 'SELECT DB_ID()' $new)
     foreach ($x in (SqlRows ("SELECT QUOTENAME(OBJECT_SCHEMA_NAME(s.object_id)) + N'.' + QUOTENAME(OBJECT_NAME(s.object_id)) AS t, QUOTENAME(i.name) AS i FROM sys.dm_db_index_physical_stats(" + $did + ", NULL, NULL, NULL, 'LIMITED') s JOIN sys.indexes i ON i.object_id = s.object_id AND i.index_id = s.index_id" +
-        " WHERE s.index_id > 0 AND s.page_count BETWEEN 500 AND 65536 AND s.avg_fragmentation_in_percent > 20 AND i.is_disabled = 0 ORDER BY s.page_count DESC") $new)) {
-        if ((Asked) -or (((Get-Date) - $t0).TotalMinutes -gt 5)) { break }
+        " WHERE s.index_id > 0 AND s.page_count BETWEEN 500 AND 16384 AND s.avg_fragmentation_in_percent > 20 AND i.is_disabled = 0 ORDER BY s.page_count DESC") $new)) {
+        if ((Asked) -or (((Get-Date) - $t0).TotalSeconds -gt 45)) { break }
         try { Try-Step ('ALTER INDEX ' + $x.i + ' ON ' + $x.t + ' REORGANIZE') $new 1 } catch { }
     }
 } catch { }
