@@ -6,7 +6,7 @@
 #@FIELD: src | list | Company and year to copy from | الشركة والسنة المنسوخ منها | | refresh
 #@FIELD: year | text | New year | السنة الجديدة | |
 #@FIELD: comp | text | Company number (another number = NEW company) | رقم الشركة (رقم آخر = شركة جديدة) | |
-#@FIELD: cinfo | list | New company: name, CRN, tax ID | شركة جديدة: الاسم والسجل والرقم الضريبي | | refresh
+#@FIELD: cinfo | list | New company: Arabic + English name, CRN, tax ID | شركة جديدة: الاسم العربي والإنجليزي والسجل والرقم الضريبي | | refresh
 #@FIELD: bak | folder | Backup folder (on the server) | مجلد النسخة الاحتياطية (على الخادم) | |
 #@FIELD: bal | choice | Accounts, customers, suppliers | أرصدة الحسابات والعملاء والموردين | zero | | zero=Start from zero~البدء من الصفر ; carry=Closing balance becomes the opening balance~الرصيد الختامي يصبح افتتاحياً ; asis=Leave as they are~تركها كما هي
 #@FIELD: stock | choice | Stock quantities | كميات المخزون | zero | | zero=Start from zero~البدء من الصفر ; carry=Quantity on hand becomes the opening quantity~الكمية الحالية تصبح افتتاحية ; asis=Leave as they are~تركها كما هي
@@ -286,7 +286,8 @@ function Link-Name($x) { return '    ' + $x.t + '   ' + ($x.id + ' ' + $x.s).Tri
 #  year of company 02, 03 ..: a NEW ROW in <master>.dbo.companys, made from the row
 #  of the old company. The old row is never changed, and a number that is used
 #  anywhere is refused. In the new row:
-#    * name, CRN and tax ID are the ones that were pasted;
+#    * Arabic name, English name (comp_ename), CRN and tax ID are the ones that were
+#      pasted; without an English name the Arabic one is written there too;
 #    * is_einv_p2 and is_production (beside einv_p2_date) and the automatic sending are
 #      0: its invoices must not go out in the name of the old company;
 #    * EVERYTHING ELSE is copied (owner, 30 Dec 2026: "copy everything in company"),
@@ -300,72 +301,214 @@ $coStart = @{ comp_guid = 'rlUnpygPz9k='; guid_day = 'jl49a1j6/40='; guid_dt = '
 # where a year database keeps the number of its company
 $coCols = @(@('branchs', 'company'), @('slcenters', 'dp_comp'), @('pucenters', 'dp_comp'), @('accbak', 'a_comp'), @('whbins00', 'company'))
 $coSame = T 'The same company - nothing to write' 'نفس الشركة - لا حاجة للكتابة'
-$coAsk = T 'WRITE or PASTE the 3 lines ...' 'اكتب أو الصق الأسطر الثلاثة ...'
+$coAsk = T 'WRITE or PASTE the 4 lines ...' 'اكتب أو الصق الأسطر الأربعة ...'
 
-# The three lines in any order, with or without a label ("CRN: ..."), as a table from
+# The four lines in any order, with or without a label ("CRN: ..."), as a table from
 # Excel or Word (tabs, titles in their own cells) or in one line with | between them. The
 # numbers tell themselves apart: a tax ID has 15 digits, a CRN 10; a label goes before
-# that. n = name, c = CRN, x = tax ID, more = other text or numbers were left over.
+# that. The two names: Arabic letters = the Arabic one, else the English one; a label
+# ("English name: ..") goes before that. n = Arabic name (the English one when there is
+# no Arabic), e = English name ('' = none), c = CRN, x = tax ID, more = something was left over.
 # (it runs in the small window too, so it uses nothing from outside)
 function Read-Company([string]$t) {
-    $r = @{ n = ''; c = ''; x = ''; more = $false }
-    $sure = @{ n = $false; c = $false; x = $false }      # found beside its own label
+    $r = @{ n = ''; e = ''; c = ''; x = ''; more = $false }
+    $sure = @{ n = $false; e = $false; c = $false; x = $false }      # found beside its own label
+    $sureA = $false      # .. and that label said Arabic
     $no = '(\s*(no\.?|nr\.?|num(ber)?\.?|id|\#))*'
+    $arab = '[\u0620-\u064A\u066E-\u06D3\uFB50-\uFEFC]'
+    # one way of writing: small letters, no hamza on the alef, ya and ta marbuta at the end
+    $flat = { param([string]$h) return (((($h.ToLower() -replace '[\u0623\u0625\u0622]', [string][char]0x0627) -replace '\u0649', [string][char]0x064A) -replace '\u0647(?![\u0620-\u064A])', [string][char]0x0629) -replace '\s+', ' ').Trim() }
+    # A TITLE is made of the words below only, in any order, with ( ) / - between them:
+    # "Company name (English)", "الاسم الإنجليزي للشركة", "VAT Registration Number".
+    # 'e' English name, 'a' Arabic name, 'n' name, 'c' CRN, 'x' tax ID, '?' something
+    # else, '' = no title. $alone = no ':' behind it.
+    $kindOf = { param([string]$h, [bool]$alone)
+        $w = @((& $flat $h) -split '[\s()\[\]/|_.,\u060C:=#\-\u2013\u2014]+' | Where-Object { $_ })
+        if (($w.Count -eq 0) -or ($w.Count -gt 14)) { return '' }
+        $en = 0; $ar = 0; $nm = 0; $tx = 0; $cr = 0; $nr = 0; $org = 0; $co = 0; $rg = 0
+        foreach ($v in $w) {
+            if ($v -match '^(english|latin|en|و?(ال|بال|ب|لل)?ان[جكق]ليزي\u0629?)$') { $en++ }
+            elseif ($v -match '^(arabic|ar|و?(ال|بال|ب|لل)?عربي\u0629?)$') { $ar++ }
+            elseif ($v -match '^(name|(ال)?اسم)$') { $nm++ }
+            elseif ($v -match '^(vat|tax|trn|tin|(ال|لل)?ضريبي\u0629?|(ال|لل)?ضريبة|(ال)?مميز)$') { $tx++ }
+            elseif ($v -match '^(cr|c|r|crn|unified|(ال)?سجل|(ال)?موحد|س|ت)$') { $cr++ }
+            elseif ($v -match '^(registration|register|reg|(ال)?تسجيل)$') { $rg++; $nr++ }
+            elseif ($v -match '^(number|no|nr|num|id|identification|license|licence|mlsd|account|(ال)?رقم|(ال)?حساب|(ال)?ترخيص)$') { $nr++ }
+            elseif ($v -match '^(commercial|(ال)?تجاري)$') { $co++ }
+            elseif ($v -match '^(national|value|added|certificate|contract|(ال)?وطني|(ال|لل)?قيمة|(ال)?مضافة|في)$') { }
+            elseif ($v -match '^(company|trade|trading|legal|business|seller|customer|client|vendor|supplier|owner|taxpayer|organi[sz]ation|establishment|entity|firm|full|store|shop|registered|of|the|in|language|(ال|لل)?(شركة|مؤسسة|منشاة|مكلف|نشاط|قانوني|عميل|كيان|متجر|محل|كامل|مورد|مالك)|(ال|بال)?لغة|ب)$') { $org++ }
+            else { return '' }
+        }
+        if ($nm -gt 0) { if ($en -and (-not $ar)) { return 'e' }; if ($ar -and (-not $en)) { return 'a' }; return 'n' }
+        if (($en + $ar) -gt 0) { if ($alone -and ($w.Count -gt 1)) { return '' }; if ($en -and (-not $ar)) { return 'e' }; if ($ar -and (-not $en)) { return 'a' }; return '' }
+        if (($org -gt 0) -and ($nr -eq 0)) { return '' }
+        if (($tx -gt 0) -and ($cr -eq 0)) { return 'x' }
+        if (($tx -eq 0) -and (($cr -gt 0) -or ($co -and $rg))) { return 'c' }
+        if (($nr + $tx) -gt 0) { return '?' }
+        return ''
+    }
+    # lines of a company paper that are never its name: contact lines, headings, greetings, cities
+    $other = '@|\bwww\.|https?:|^((e-?)?mail|phone|mobile|mob|tel(ephone)?|fax|whats\s?app|address|city|district|street|country|activity|contact|web\s?site|date|p\.?\s?o\.?\s?box|(ال)?(عنوان|جوال|هاتف|تلفون|فاكس|مدينة|حي|شارع|بريد|موقع|تاريخ)(\s+\S+(?=\s*[:=]))?|العنوان الوطني|البريد الالكتروني|رقم (ال)?(جوال|هاتف))\s*(no\.?|number)?\s*([:=]|$)' +
+        '|^((new )?(company|customer|client|business) (details|info|information|data)|new (company|customer|client)|details|info|information|(vat|tax|cr) certificate|hello|hi|thanks|thank you|please|(بيانات|معلومات|تفاصيل)( (ال)?(شركة|عميل|مؤسسة|منشاة|مكلف|سجل))?|(شركة|مؤسسة|عميل) جديدة?|عميل جديد|شهادة .*|السلام عليكم.*|مرحبا|اهلا|شكرا( لك| لكم)?|لو سمحت)[\s:.,!\u060C]*$' +
+        '|^(al[- ]?)?(riyadh|jeddah|jiddah|dammam|makkah|mecca|madinah|medina|khobar|jubail|taif|tabuk|abha|buraidah|buraydah|qassim|hail|jazan|jizan|najran|hofuf|ahsa|yanbu|الرياض|جدة|الدمام|مكة( المكرمة)?|المدينة( المنورة)?|الخبر|الجبيل|الطائف|تبوك|ابها|بريدة|القصيم|حائل|جازان|نجران|الاحساء|ينبع|ksa|saudi arabia|kingdom of saudi arabia|السعودية|المملكة العربية السعودية)([\s,\-\u060C]+(ksa|saudi arabia|kingdom of saudi arabia|السعودية|المملكة العربية السعودية))?[\s.,\u060C]*$'
     $lab = @{
-        n = '((company|trade|trading|commercial|legal|business|seller|customer)\s*)?name(\s*of\s*(the\s*)?company)?|company|اسم\s*(الشركة|المؤسسة|المنشأة|المنشاة|المكلف|النشاط)|(ال)?اسم(\s*(التجاري|القانوني|الشركة))?|الشركة|المؤسسة|المنشأة'
+        n = 'company|الشركة|المؤسسة|المنشأة'
         c = '(crn|c\.?\s?r\.?|(commercial|company)\s*regist\w*|unified)' + $no + '|(ال)?(رقم\s*)?(ال)?(سجل(\s*(ال)?تجاري)?|موحد)(\s*للمنشأة)?'
         x = '(vat|tax|trn)(\s*(regist\w*|identification))?' + $no + '|(ال)?(رقم\s*)?((ال)?تسجيل\s*)?(ال)?(ضريبي|ضريبة)'
     }
+    # between a title and its value on one line
+    $sep = '\s*\|\s*|\s+[\-/\u2013\u2014]\s*|[\-/\u2013\u2014]\s+'
+    # "title - name", "title / name", "English name Horizon Co": the shortest title counts,
+    # so a name made of title words ("National Trading Company") stays whole. A next part is
+    # still title only when it says "name" too, or is just the language.
+    # Returns kind + name, or nothing.
+    $cut = { param([string]$h0)
+        $ms = @([regex]::Matches($h0, $sep)); $i = 0
+        # "English name National Trading - Branch 2": the name began before the dash
+        if ($ms.Count) {
+            $w0 = @($h0.Substring(0, $ms[0].Index) -split '\s+')
+            for ($i = 2; $i -lt $w0.Count; $i++) {
+                $a = $w0[0..($i - 1)] -join ' '; $z0 = & $kindOf $a $true
+                if ((@('e', 'a') -contains $z0) -and ((& $flat $a) -match '\bname\b|اسم')) {
+                    $b = & $flat ($w0[$i..($w0.Count - 1)] -join ' ')
+                    if (($b -notmatch '\bname\b|اسم|^(of|in|the|لل|باللغة|[(/\-])') -and ((($w0.Count - $i) -ge 2) -or ($b -match '^(شركة|مؤسسة|محل|متجر)$'))) { return @($z0, (($h0 -split '\s+' | Select-Object -Skip $i) -join ' ')) }
+                    break
+                }
+            }
+            $i = 0
+        }
+        if ($ms.Count -and ((& $flat $h0.Substring(0, $ms[0].Index)) -match '\bname\b|اسم') -and (& $kindOf $h0.Substring(0, $ms[0].Index) $true)) {
+            for (; $i -lt $ms.Count; $i++) {
+                $a = $ms[$i].Index + $ms[$i].Length; $b = $h0.Length; if (($i + 1) -lt $ms.Count) { $b = $ms[$i + 1].Index }
+                if ($a -gt $b) { return @() }
+                $v0 = $h0.Substring($a, $b - $a); $z0 = & $kindOf $v0 $true
+                if (((& $flat $v0) -match '\bname\b|اسم') -or (@('e', 'a') -contains $z0)) { if ($z0) { continue } }
+                $z0 = & $kindOf $h0.Substring(0, $ms[$i].Index) $true
+                if (@('e', 'a', 'n') -contains $z0) { return @($z0, $h0.Substring($a)) }
+                return @()
+            }
+            return @()
+        }
+        $w0 = @($h0 -split '\s+')
+        for ($i = 1; ($i -lt $w0.Count) -and ($i -le 6); $i++) {
+            $a = $w0[0..($i - 1)] -join ' '; $z0 = & $kindOf $a $true
+            if ((@('e', 'a') -contains $z0) -and ((& $flat $a) -match '\bname\b|اسم')) {
+                $b = $w0[$i..($w0.Count - 1)] -join ' '
+                # (nothing but title words behind it: a name only when it looks like one)
+                if ((& $kindOf $h0 $true) -and ((($w0.Count - $i) -lt 2) -or ((& $flat $b) -match '\bname\b|اسم|^(of|in|the|لل|باللغة|[(/\-])'))) { return @() }
+                return @($z0, $b)
+            }
+        }
+        return @()
+    }
     $t = ($t -replace '[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]', '') -replace '\u00A0', ' '
     $t = $t.Trim()
-    if (($t.Length -gt 2) -and $t.StartsWith('"') -and $t.EndsWith('"') -and ($t -match '[\r\n]')) { $t = $t.Substring(1, $t.Length - 2).Replace('""', '"') }
+    # bold, italic and struck text of WhatsApp: *name*, _name_, ~name~
+    foreach ($m in @('\*', '_', '~')) { $t = $t -replace ('(?<![\w*])' + $m + '(?=\S)([^*_~\r\n]*?\S)' + $m + '(?![\w*])'), '$1' }
+    # Excel puts a cell with more than one line between quotes
+    foreach ($m in @([regex]::Matches($t, '(?<=^|[\t\n])"((?:[^"]|"")*[\r\n](?:[^"]|"")*)"(?=[\t\r\n]|$)'))) { $t = $t.Replace($m.Value, $m.Groups[1].Value.Replace('""', '"')) }
     $l = @($t -split '[\r\n\t\u000B\u2028\u2029]+' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     if ($l.Count -eq 1) { $l = @($l[0] -split '[|;\u061B]' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
-    $next = ''; $row = 0      # a title in a cell of its own says what the next cell is
+    # rows of a drawn table (| title | value |), and marks of a list in front of the lines
+    $l = @($l | ForEach-Object { if ($_ -match '^\|.*\|$') { $_ -split '\|' } else { $_ } } | ForEach-Object { ($_ -replace '^\s*([\u2022\u25CF\u25AA\u25E6*]\s*|[\-\u2013]\s+)(?=\S)', '').Trim() } | Where-Object { $_ -and ($_ -notmatch '^[:\-\s]+$') })
+    $mk = '^\(?[1-9\u0661-\u0669\u06F1-\u06F9]\s?[.)\-](?![0-9\u0660-\u0669\u06F0-\u06F9])\s*(?=\S)|^\(?[1-9\u0661-\u0669\u06F1-\u06F9]\s?[.)\-]\s+(?=\S)'
+    if (@($l | Where-Object { $_ -match $mk }).Count -ge 2) { $l = @($l | ForEach-Object { $_ -replace $mk, '' -replace '^\(?[1-9\u0661-\u0669\u06F1-\u06F9]\s?[.)\-](?=[0-9\u0660-\u0669\u06F0-\u06F9]{10})', '' }) }
+    # CRN and tax ID beside each other on one line become two lines
+    $l = @(foreach ($p in $l) {
+        $q = $p
+        for ($i = 0; $i -lt 10; $i++) { $q = $q.Replace([string][char](0x0660 + $i), [string]$i).Replace([string][char](0x06F0 + $i), [string]$i) }
+        $ms = @([regex]::Matches($q, '(?<![0-9])([0-9]{10}|3[0-9]{13}3)(?![0-9])')); $h = ($q -replace '[0-9]{10,15}', ' ').Trim()
+        if (($ms.Count -eq 2) -and ($ms[0].Length -ne $ms[1].Length) -and ((& $kindOf $h $false) -or ($h -notmatch '[\p{L}0-9]'))) { $i = $ms[0].Index + $ms[0].Length; $p.Substring(0, $i); $p.Substring($i).Trim([char[]]' -|/,;') } else { $p }
+    })
+    $next = ''; $row = 0; $maybe = ''      # a title in a cell of its own says what the next cell is
     foreach ($p in $l) {
         # Arabic digits count as digits, but the name keeps the ones it was written with
         $q = $p
         for ($i = 0; $i -lt 10; $i++) { $q = $q.Replace([string][char](0x0660 + $i), [string]$i).Replace([string][char](0x06F0 + $i), [string]$i) }
-        $k = ''
-        foreach ($z in @('n', 'c', 'x')) { if ($q -match ('^(?i)(' + $lab[$z] + ')\s*[:=.\-]?$')) { $k = $z; break } }
-        if ($k) { $row++; $next = $k; if ($row -gt 1) { $next = '' }; continue }
+        $k = ''; $two = @(); if ($q -notmatch '[:=]\s*[^\s:=]') { $two = @(& $cut $p); if ($two.Count -ne 2) { $k = & $kindOf $q $true } }
+        if ((-not $k) -and ($two.Count -ne 2)) { foreach ($z in @('n', 'c', 'x')) { if ($q -match ('^(?i)(' + $lab[$z] + ')\s*[:=.\-]?$')) { $k = $z; break } } }
+        if ($k) { $row++; $next = $k; if (($row -gt 1) -or ($k -eq '?')) { $next = '' }; continue }
         $row = 0
         $num = ''
         foreach ($m in [regex]::Matches($q, '[0-9](?:[ \-]?[0-9])*')) { $v = $m.Value -replace '[ \-]', ''; if ($v.Length -gt $num.Length) { $num = $v } }
         $rest = $q -replace '[0-9](?:[ \-]?[0-9])*', ' '
-        $isX = $rest -match '(?i)\bVAT|\bTAX|\bTRN\b|ضريب'
-        $isC = $rest -match '(?i)\bC\.?\s?R\b|\bCRN\b|regist|سجل|موحد'
+        $isX = $rest -match '(?i)\bVAT|\bTAX|\bTRN\b|\bTIN\b|\bV\.\s?A\.\s?T|\bT\.\s?R\.\s?N|ضريب|القيمة المضافة|المميز'
+        $isC = $rest -match '(?i)\bC\s?[./]?\s?R\b|\bCRN\b|regist|سجل|موحد|(?<![\u0620-\u064A])س\s*[./]?\s*ت(?![\u0620-\u064A])'
         $only = (($rest -replace '[\s:;.,\-#()=/|\u060C]+', '') -eq '')
         $own = $false
-        if (($num.Length -ge 5) -and ($only -or $isX -or $isC)) {
+        $tk = & $kindOf $rest $false      # the words beside the number are a title of a number
+        if (($num.Length -ge 5) -and ($only -or $isX -or $isC -or (@('c', 'x', '?') -contains $tk))) {
             if ($isX) { $k = 'x'; $own = $true } elseif ($isC) { $k = 'c'; $own = $true }
+            elseif (($tk -eq 'c') -or ($tk -eq 'x')) { $k = $tk; $own = $true }
             elseif (($next -eq 'c') -or ($next -eq 'x')) { $k = $next; $own = $true }
             elseif ($num.Length -gt 12) { $k = 'x' } else { $k = 'c' }
         } else {
-            $k = 'n'; $own = ($next -eq 'n')
-            $num = $p
-            if ($p -match ('^(?i)(' + $lab.n + ')\s*[:=]\s*(?<v>.+)$')) { $num = $Matches['v']; $own = $true }
-            $num = ($num.Replace('|', ' - ') -replace '[\u0000-\u001F]', ' ' -replace '\s+', ' ').Trim()
+            $num = $p; $kind = ''
+            # "title: name"
+            if ($p -match '^(?<h>[^:=]+)[:=]\s*(?<v>.+)$') { $h = $Matches['h']; $v = $Matches['v']; $kind = & $kindOf $h $false; if ($kind) { $num = $v } }
+            if ((-not $kind) -and ($p -match ('^(?i)(' + $lab.n + ')\s*[:=]\s*(?<v>.+)$'))) { $num = $Matches['v']; $kind = 'n' }
+            if (-not $kind) {
+                $two = @(& $cut $p)
+                if ($two.Count -eq 2) { $kind = $two[0]; $num = $two[1] }
+                elseif ((& $flat $p) -match '^(company name|trade name|(ال)?اسم (ال)?(شركة|مؤسسة|منشاة|تجاري|عميل)) \S') { $kind = 'n'; $num = @($p -split '\s+' | Select-Object -Skip 2) -join ' '; $r.more = $true }
+                elseif ($p -match ('^(?i)(' + $lab.n + ')\s*(\||\s[\-/\u2013\u2014]\s|[\-/\u2013\u2014]\s)\s*(?<v>.+)$')) { $kind = 'n'; $num = $Matches['v']; $r.more = $true }
+                elseif ((& $flat $p) -match '^(name|الاسم) \S|^(english|arabic|latin)\s+[\-/]\s') { $r.more = $true }
+            }
+            if (@('c', 'x', '?') -contains $kind) { $r.more = $true; $next = ''; continue }      # "CRN: later"
+            $own = ($kind -ne '')
+            $isA = $num -match $arab
+            # a title in the line before: when the letters say otherwise its own cell was empty
+            if ((-not $own) -and $next) {
+                if (($next -eq 'n') -or (($next -eq 'e') -and (-not $isA)) -or (($next -eq 'a') -and $isA)) { $kind = $next; $own = $true }
+            }
+            if ((-not $own) -and ((& $flat $p) -match $other)) { $r.more = $true; $next = ''; if ((-not $maybe) -and ($p -notmatch '[:=]|@\S+\.')) { $maybe = $p }; continue }
+            # not sure: a sign of another kind of line is in it
+            if ((-not $own) -and ($p -match '(?i)[:=]|\bnumber\b|\bregistration\b|\bVAT\b|رقم|ضريبة|الضريب|السجل التجار')) { $r.more = $true }
+            if ($kind -eq 'e') { $k = 'e' } elseif ($kind -eq 'a') { $k = 'n' } elseif ($isA) { $k = 'n' } else { $k = 'e' }
+            $num = ($num.Replace('|', ' - ') -replace '[\u0000-\u001F]', ' ' -replace '\s+', ' ' -replace '[\s,;\u060C\u061B]+$', '').Trim()
             if ($num -notmatch '\p{L}') { $r.more = $true; $next = ''; continue }
+            if ($kind -eq 'a') { $sureA = $true }
         }
         $next = ''
         if (-not $r[$k]) { $r[$k] = $num; $sure[$k] = $own }
         elseif ($r[$k] -cne $num) { $r.more = $true; if ($own -and (-not $sure[$k])) { $r[$k] = $num; $sure[$k] = $true } }
     }
+    if ((-not $r.n) -and (-not $r.e) -and $maybe) { $maybe = ($maybe.Replace('|', ' - ') -replace '\s+', ' ').Trim(); if ($maybe -match $arab) { $r.n = $maybe } else { $r.e = $maybe } }
+    # both names on one line: Arabic letters on one side only, Latin letters on the other
+    if ($r.n -and (-not $r.e) -and (-not $sureA)) {
+        $two = @()
+        foreach ($m in [regex]::Matches($r.n, $sep)) { $two += , @($r.n.Substring(0, $m.Index), $r.n.Substring($m.Index + $m.Length)) }
+        if ($r.n -match '^(?<h>[^()]+)\((?<v>[^()]+)\)$') { $two += , @($Matches['h'], $Matches['v']) }
+        foreach ($z in $two) {
+            $h = $z[0].Trim(); $v = $z[1].Trim()
+            if (($h -match $arab) -and ($h -notmatch '[A-Za-z]') -and ($v -match '[A-Za-z]{2}') -and ($v -notmatch $arab)) { $r.n = $h; $r.e = $v; break }
+            if (($v -match $arab) -and ($v -notmatch '[A-Za-z]') -and ($h -match '[A-Za-z]{2}') -and ($h -notmatch $arab)) { $r.n = $v; $r.e = $h; break }
+        }
+    }
+    if (-not $r.n) { $r.n = $r.e }
     return $r
 }
 function Company-Good($r) { return ([bool]$r.n -and ($r.n.IndexOf('|') -lt 0) -and ($r.c -match '^[0-9]{10}$') -and ($r.x -match '^3[0-9]{13}3$')) }
 # one line for the list of the form, and back
-function Company-Line($r) { return $r.n + [string][char]0x200E + '  |  CRN ' + $r.c + '  |  VAT ' + $r.x }
+function Company-Line($r) { $e = ''; if ($r.e) { $e = '  |  EN ' + $r.e + [string][char]0x200E }; return $r.n + [string][char]0x200E + $e + '  |  CRN ' + $r.c + '  |  VAT ' + $r.x }
 function Company-Of([string]$s) {
-    if ($s -match '^(.+?)\u200E?\s*\|\s*CRN ([0-9]{10})\s*\|\s*VAT (3[0-9]{13}3)$') { return @{ n = $Matches[1].Trim(); c = $Matches[2]; x = $Matches[3]; more = $false } }
+    if ($s -match '^([^|]+?)\u200E?\s*\|(\s*EN (?<e>[^|]+?)\u200E?\s*\|)?\s*CRN (?<c>[0-9]{10})\s*\|\s*VAT (?<x>3[0-9]{13}3)$') { return @{ n = $Matches[1].Trim(); e = ([string]$Matches['e']).Trim(); c = $Matches['c']; x = $Matches['x']; more = $false } }
     return $null
 }
+# the lines for the window again (with labels only when they are not understood without)
+function Company-Text($r) {
+    $e = $r.e; if ($e -ceq $r.n) { $e = '' }
+    $t = (@($r.n, $e, $r.c, $r.x) | Where-Object { $_ }) -join "`r`n"
+    $z = Read-Company $t
+    if (($z.n -ceq $r.n) -and ($z.e -ceq $r.e) -and ($z.c -ceq $r.c) -and ($z.x -ceq $r.x)) { return $t }
+    $l = @(); if ($e -or (-not $r.e)) { $l += 'Arabic name: ' + $r.n }; if ($r.e) { $l += 'English name: ' + $r.e }
+    return (($l + @(('CRN: ' + $r.c), ('VAT: ' + $r.x))) -join "`r`n")
+}
 
-# THE SMALL WINDOW: three lines written or pasted at once. What was copied is already
-# in it when it looks right. Below it what was understood; OK only when all three are
-# good. Returns the lines, '' = cancelled. (its own thread: the clipboard needs STA,
-# which PowerShell 2.0 does not give)
+# THE SMALL WINDOW: four lines written or pasted at once. What was copied is already
+# in it when it looks right. Below it what was understood; OK only when they are
+# good (a missing English or Arabic name is only said). Returns the lines, '' = cancelled.
+# (its own thread: the clipboard needs STA, which PowerShell 2.0 does not give)
 $coWin = @'
 param($fn, $pre)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -375,32 +518,38 @@ if (-not $pre) {
 }
 $f = New-Object System.Windows.Forms.Form
 $f.Text = 'New company  |  شركة جديدة'
-$f.ClientSize = New-Object System.Drawing.Size(560, 330)
+$f.AutoScaleMode = 'None'
+$f.ClientSize = New-Object System.Drawing.Size(600, 396)
 $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
 $f.StartPosition = 'CenterScreen'; $f.TopMost = $true; $f.ShowInTaskbar = $true
-$f.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+$f.Font = New-Object System.Drawing.Font('Segoe UI', 13.3, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
 $h = New-Object System.Windows.Forms.Label
-$h.SetBounds(14, 10, 532, 44)
-$h.Text = "Paste the 3 lines at once, in any order: company name, CRN, tax ID`r`nالصق الأسطر الثلاثة مرة واحدة بأي ترتيب: اسم الشركة، السجل التجاري، الرقم الضريبي"
+$h.SetBounds(14, 10, 572, 44)
+$h.Text = "Paste the 4 lines at once, in any order: Arabic name, English name, CRN, tax ID`r`nالصق الأسطر الأربعة معاً بأي ترتيب: الاسم العربي، الإنجليزي، السجل، الرقم الضريبي"
 $b = New-Object System.Windows.Forms.TextBox
-$b.Multiline = $true; $b.AcceptsReturn = $true; $b.ScrollBars = 'Vertical'; $b.SetBounds(14, 60, 532, 96)
+$b.Multiline = $true; $b.AcceptsReturn = $true; $b.ScrollBars = 'Vertical'; $b.SetBounds(14, 60, 572, 104)
 $s = New-Object System.Windows.Forms.Label
-$s.SetBounds(14, 166, 532, 112); $s.UseMnemonic = $false
+$s.SetBounds(14, 174, 572, 168); $s.UseMnemonic = $false
 $ok = New-Object System.Windows.Forms.Button
-$ok.Text = 'OK  |  موافق'; $ok.SetBounds(290, 288, 124, 32); $ok.DialogResult = 'OK'
+$ok.Text = 'OK  |  موافق'; $ok.SetBounds(330, 352, 124, 32); $ok.DialogResult = 'OK'
 $no = New-Object System.Windows.Forms.Button
-$no.Text = 'Cancel  |  إلغاء'; $no.SetBounds(422, 288, 124, 32); $no.DialogResult = 'Cancel'
+$no.Text = 'Cancel  |  إلغاء'; $no.SetBounds(462, 352, 124, 32); $no.DialogResult = 'Cancel'
 $show = {
     $r = Read-Company $b.Text
     $yes = [string][char]0x2714; $miss = [string][char]0x2716; $lr = [string][char]0x200E
-    $a = $miss + '  Company name  |  اسم الشركة' + $lr + ':  '; if ($r.n) { $a = $yes + $a.Substring(1) + $r.n + $lr }
+    # (one name only: it is written in both places, and that is said)
+    $one = ''; $ar = $r.n; $en = $r.e
+    if ($r.n -and (-not $r.e)) { $one = 'No English name: the Arabic name is used for both.  |  لا يوجد اسم إنجليزي: يُستخدم العربي للاثنين.' }
+    elseif ($r.n -and ($r.e -ceq $r.n)) { $one = 'No Arabic name: the English name is used for both.  |  لا يوجد اسم عربي: يُستخدم الإنجليزي للاثنين.'; $ar = '' }
+    $a = $miss + '  Arabic name  |  الاسم العربي' + $lr + ':  '; if ($ar) { $a = $yes + $a.Substring(1) + $ar + $lr }
+    $e = $miss + '  English name  |  الاسم الإنجليزي' + $lr + ':  '; if ($en) { $e = $yes + $e.Substring(1) + $en + $lr }
     $g1 = $r.c -match '^[0-9]{10}$'; $g2 = $r.x -match '^3[0-9]{13}3$'; $g0 = [bool]$r.n -and ($r.n.IndexOf('|') -lt 0)
     $c = $miss + '  CRN  |  السجل التجاري' + $lr + ':  ' + $r.c; if ($g1) { $c = $yes + $c.Substring(1) } else { $c += '   (10 digits | أرقام)' }
     $x = $miss + '  Tax ID  |  الرقم الضريبي' + $lr + ':  ' + $r.x; if ($g2) { $x = $yes + $x.Substring(1) } else { $x += '   (15 digits, 3 ... 3 | رقماً)' }
-    $m = ''; if ($r.more) { $m = 'There was more text - only these three are used. Check them.  |  يوجد نص آخر - تُستخدم هذه الثلاثة فقط. راجعها.' }
-    $s.Text = $a + "`r`n" + $c + "`r`n" + $x + "`r`n" + $m
+    $m = $one; if ($r.more) { if ($m) { $m += "`r`n" }; $m += 'There was more text - only these are used. Check them.  |  يوجد نص آخر - تُستخدم هذه فقط. راجعها.' }
+    $s.Text = $a + "`r`n" + $e + "`r`n" + $c + "`r`n" + $x + "`r`n" + $m
     $ok.Enabled = ($g0 -and $g1 -and $g2)
-    if ($ok.Enabled -and $r.more) { $s.ForeColor = [System.Drawing.Color]::Chocolate } elseif ($ok.Enabled) { $s.ForeColor = [System.Drawing.Color]::DarkGreen } else { $s.ForeColor = [System.Drawing.Color]::Firebrick }
+    if ($ok.Enabled -and $m) { $s.ForeColor = [System.Drawing.Color]::Chocolate } elseif ($ok.Enabled) { $s.ForeColor = [System.Drawing.Color]::DarkGreen } else { $s.ForeColor = [System.Drawing.Color]::Firebrick }
 }
 $b.Add_TextChanged($show)
 $f.Controls.AddRange(@($h, $b, $s, $ok, $no))
@@ -495,7 +644,7 @@ if ($Phase -eq 'Init') {
     elseif ($V['cinfo'] -eq $coAsk) {
         $have = $null
         try { if (Test-Path -LiteralPath $coFile) { $have = Company-Of ([System.IO.File]::ReadAllText($coFile)) } } catch { }
-        $pre = ''; if ($have) { $pre = $have.n + "`r`n" + $have.c + "`r`n" + $have.x }
+        $pre = ''; if ($have) { $pre = Company-Text $have }
         try { $r = Read-Company (Ask-Company $pre); if (Company-Good $r) { $have = $r } } catch { Warn ($_.Exception.GetBaseException().Message) }
     }
     if ($have -and ($num -eq $cc)) {
@@ -554,12 +703,12 @@ if ($newCo) {
     $usedNo = Used-Numbers $mst
     if ($usedNo.ContainsKey($comp)) { Stop-Bad ((T 'This company number is already used and is never overwritten:' 'رقم الشركة هذا مستخدم ولا تتم الكتابة فوقه أبداً:') + ' ' + $comp + '  (' + $usedNo[$comp] + ')   ' + (T 'The first free number:' 'أول رقم متاح:') + ' ' + (Free-Number $usedNo)) }
     if ([int](SqlVal ('SELECT COUNT(*) FROM dbo.companys WHERE comp_id = ' + (N $srcComp)) $mst) -ne 1) { Stop-Bad ((T 'The old company is not in the list of companies, so a new one cannot be made from it:' 'الشركة القديمة غير موجودة في قائمة الشركات، فلا يمكن إنشاء شركة جديدة منها:') + ' ' + $srcComp) }
-    # the three lines are needed: the small window asks for them if they are missing
+    # these lines are needed: the small window asks for them if they are missing
     if (-not $co) {
-        if ($Phase -eq 'Run') { Stop-Bad (T 'The new company needs its name, CRN and tax ID.' 'الشركة الجديدة تحتاج إلى الاسم والسجل التجاري والرقم الضريبي.') }
-        Step (T 'Write or paste the name, CRN and tax ID of the new company in the small window' 'اكتب أو الصق اسم الشركة الجديدة والسجل والرقم الضريبي في النافذة الصغيرة')
+        if ($Phase -eq 'Run') { Stop-Bad (T 'The new company needs its Arabic and English name, CRN and tax ID.' 'الشركة الجديدة تحتاج إلى الاسم العربي والإنجليزي والسجل التجاري والرقم الضريبي.') }
+        Step (T 'Write or paste the Arabic name, English name, CRN and tax ID of the new company in the small window' 'اكتب أو الصق الاسم العربي والإنجليزي للشركة الجديدة والسجل والرقم الضريبي في النافذة الصغيرة')
         $r = Read-Company (Ask-Company '')
-        if (-not (Company-Good $r)) { Stop-Bad (T 'The new company needs its name, CRN and tax ID.' 'الشركة الجديدة تحتاج إلى الاسم والسجل التجاري والرقم الضريبي.') }
+        if (-not (Company-Good $r)) { Stop-Bad (T 'The new company needs its Arabic and English name, CRN and tax ID.' 'الشركة الجديدة تحتاج إلى الاسم العربي والإنجليزي والسجل التجاري والرقم الضريبي.') }
         $co = $r
         Set-Company $co
     }
@@ -568,6 +717,13 @@ if ($newCo) {
     foreach ($r in (SqlRows "SELECT name, CAST(max_length AS int) / CASE WHEN system_type_id IN (231, 239) THEN 2 ELSE 1 END AS n FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.companys') AND name IN (N'comp_name', N'comp_ename')" $mst)) { $coLen[([string]$r.name).ToLower()] = [int]$r.n }
     $m2 = $coLen['comp_name']
     if (($m2 -gt 0) -and ($co.n.Length -gt $m2)) { Stop-Bad ((T 'The company name is too long. Letters allowed:' 'اسم الشركة طويل جداً. الحروف المسموحة:') + ' ' + $m2) }
+    # the English name; none = the other name, cut when that column is shorter
+    $m2 = $coLen['comp_ename']
+    $coEn = $co.n; if ($co.e) { $coEn = $co.e }
+    if (($m2 -gt 0) -and ($coEn.Length -gt $m2)) {
+        if ($co.e -and ($co.e -cne $co.n)) { Stop-Bad ((T 'The English name is too long. Letters allowed:' 'الاسم الإنجليزي طويل جداً. الحروف المسموحة:') + ' ' + $m2) }
+        $coEn = $coEn.Substring(0, $m2).Trim()
+    }
 }
 if (-not $bak) { Stop-Bad (T 'Choose the backup folder.' 'اختر مجلد النسخة الاحتياطية.') }
 
@@ -676,6 +832,9 @@ if ($newCo) {
     $mark = [string][char]0x200E
     $nowName = $co.n + $mark + ' (' + $comp + ')'
     Plan ((T 'NEW COMPANY:' 'شركة جديدة:') + '  ' + $nowName + '   ' + $year)
+    Plan ('    ' + (T 'English name:' 'الاسم الإنجليزي:') + $mark + '  ' + $coEn + $mark)
+    if (-not $co.e) { Warn (T 'No English name was written, so the Arabic name is used for both.' 'لم يُكتب اسم إنجليزي، لذلك يُستخدم الاسم العربي للاثنين.') }
+    elseif ($co.e -ceq $co.n) { Warn (T 'No Arabic name was written, so the English name is used for both.' 'لم يُكتب اسم عربي، لذلك يُستخدم الاسم الإنجليزي للاثنين.') }
     Plan ('    CRN:  ' + $co.c + '      ' + $mark + 'Tax ID:  ' + $co.x)
     Plan (T ('Copied from:  ' + $yrName[$src] + '   ' + $oldYear) 'منسوخة من')
     Plan (T ('New row in ' + $mst + '.dbo.companys: ' + $comp + '. The row of company ' + $srcComp + ' stays exactly as it is.') 'سطر جديد في جدول الشركات، وسطر الشركة القديمة يبقى كما هو تماماً')
@@ -685,6 +844,7 @@ if ($newCo) {
     Plan ('    ' + (T 'Everything else in the row is copied, also the activation' 'كل ما عدا ذلك في السطر يُنسخ، حتى التفعيل'))
     Plan ('    ' + (T 'Change these in TreeSoft afterwards: address, phone, logo, branch names' 'غيّر هذه بعد ذلك من تري سوفت: العنوان والهاتف والشعار وأسماء الفروع'))
     Plan ('    ' + (T 'The ZATCA certificate in it is still the one of the OLD company: link the new company before you turn the sending on' 'شهادة الزكاة فيه ما زالت للشركة القديمة: اربط الشركة الجديدة قبل تشغيل الإرسال'))
+    if ($co.e -and (-not $coHas.ContainsKey('comp_ename'))) { Warn (T 'This TreeSoft version has no place for the English name (companys.comp_ename), so it is not saved.' 'لا يوجد في هذه النسخة مكان للاسم الإنجليزي (companys.comp_ename) فلن يُحفظ.') }
     if (-not $coHas.ContainsKey('other_id')) { Warn (T 'This TreeSoft version has no place for the CRN (companys.other_id), so it is not saved.' 'لا يوجد في هذه النسخة مكان للسجل التجاري (companys.other_id) فلن يُحفظ.') }
     $twin = @(SqlRows ('SELECT comp_id FROM dbo.companys WHERE LTRIM(RTRIM(tax_no)) = ' + (N $co.x)) $mst | ForEach-Object { ([string]$_.comp_id).Trim() })
     if ($twin.Count -gt 0) { Warn ((T 'Another company already has this tax ID - is it right?' 'شركة أخرى لها نفس الرقم الضريبي - هل هو صحيح؟') + ' ' + ($twin -join ', ')) }
@@ -1037,8 +1197,7 @@ try {
         $othQ = 'SELECT COUNT(*) AS n, CHECKSUM_AGG(BINARY_CHECKSUM(*)) AS s FROM dbo.companys WITH (UPDLOCK, HOLDLOCK) WHERE comp_id <> ' + (N $comp)
         $o1 = @(SqlRows $othQ $mst)[0]
         if ([int](SqlVal ('SELECT COUNT(*) FROM dbo.companys WHERE comp_id = ' + (N $comp)) $mst) -gt 0) { Stop-Bad ((T 'Somebody else added this company number in the meantime:' 'أضاف شخص آخر رقم الشركة هذا في هذه الأثناء:') + ' ' + $comp) }
-        $en = $co.n; if (($coLen['comp_ename'] -gt 0) -and ($en.Length -gt $coLen['comp_ename'])) { $en = $en.Substring(0, $coLen['comp_ename']) }
-        $cs = @{ comp_id = (N $comp); comp_name = (N $co.n); comp_ename = (N $en); tax_no = (N $co.x); other_id = (N $co.c); cmp_schem = "N'CRN'" }
+        $cs = @{ comp_id = (N $comp); comp_name = (N $co.n); comp_ename = (N $coEn); tax_no = (N $co.x); other_id = (N $co.c); cmp_schem = "N'CRN'" }
         foreach ($k in $coZero) { $cs[$k] = '0' }
         foreach ($k in @($coStart.Keys)) { $cs[$k] = 'CASE WHEN LTRIM(RTRIM(ISNULL(' + $k + ", N''))) = N'' THEN " + (N $coStart[$k]) + ' ELSE ' + $k + ' END' }
         $into = @(); $sel = @()
@@ -1053,11 +1212,12 @@ try {
         $o2 = @(SqlRows $othQ $mst)[0]
         if (([int]$o1.n -ne [int]$o2.n) -or ([string]$o1.s -ne [string]$o2.s)) { Stop-Bad (T 'Safety check: another company would change.' 'فحص الأمان: ستتغير شركة أخرى.') }
         $w = 'comp_id = ' + (N $comp) + ' AND comp_name = ' + (N $co.n) + ' AND tax_no = ' + (N $co.x)
+        if ($co.e -and $coHas.ContainsKey('comp_ename')) { $w += ' AND comp_ename = ' + (N $coEn) }
         if ($coHas.ContainsKey('other_id')) { $w += ' AND other_id = ' + (N $co.c) }
         foreach ($k in $coZero) { if ($coHas.ContainsKey($k)) { $w += ' AND ' + $k + ' = 0' } }
         foreach ($k in @('comp_guid', 'guid_day', 'guid_dt', 'min_start', 'min_lastlgin')) { if ($coHas.ContainsKey($k)) { $w += ' AND LTRIM(RTRIM(' + $k + ")) <> N''" } }
         if ([int](SqlVal ('SELECT COUNT(*) FROM dbo.companys WHERE ' + $w) $mst) -ne 1) { Stop-Bad (T 'Safety check: the new company is not right.' 'فحص الأمان: بيانات الشركة الجديدة غير صحيحة.') }
-        Info ('    ' + $nowName + '   CRN ' + $co.c + '   VAT ' + $co.x)
+        Info ('    ' + $nowName + '   ' + $coEn + $mark + '   CRN ' + $co.c + '   VAT ' + $co.x)
     }
     # ---- TreeSoft only offers the years listed in the master database
     Step ((T 'Adding the year to the list of' 'إضافة السنة إلى قائمة') + '  ' + $mst)
