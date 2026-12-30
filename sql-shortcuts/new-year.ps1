@@ -1,16 +1,17 @@
 #@ID: new-year
 #@API: 1
 #@TITLE: Open a new year | فتح سنة جديدة
-#@NOTE: Backs up the chosen year, restores the backup as a NEW database for the new year, then empties the invoices and movements you tick below - only in the new one. Items, customers, suppliers and accounts stay. The old year is never changed. | يأخذ نسخة احتياطية من السنة المختارة ويستعيدها كقاعدة جديدة للسنة الجديدة، ثم يحذف الفواتير والحركات المحددة أدناه من القاعدة الجديدة فقط. تبقى الأصناف والعملاء والموردون والحسابات. السنة القديمة لا تتغير أبداً.
+#@NOTE: Backs up the chosen year, restores the backup as a NEW database for the new year, then empties the invoices and movements you tick below - only in the new one. Items, customers, suppliers and accounts stay. The old year is never changed. Another company number makes a NEW company. | يأخذ نسخة احتياطية من السنة المختارة ويستعيدها كقاعدة جديدة للسنة الجديدة، ثم يحذف الفواتير والحركات المحددة أدناه من القاعدة الجديدة فقط. تبقى الأصناف والعملاء والموردون والحسابات. السنة القديمة لا تتغير أبداً.
 #@BUTTON: Open the new year | فتح السنة الجديدة
 #@FIELD: src | list | Company and year to copy from | الشركة والسنة المنسوخ منها | | refresh
 #@FIELD: year | text | New year | السنة الجديدة | |
+#@FIELD: comp | text | Company number (another number = NEW company) | رقم الشركة (رقم آخر = شركة جديدة) | |
+#@FIELD: cinfo | list | New company: name, CRN, tax ID | شركة جديدة: الاسم والسجل والرقم الضريبي | | refresh
 #@FIELD: bak | folder | Backup folder (on the server) | مجلد النسخة الاحتياطية (على الخادم) | |
 #@FIELD: bal | choice | Accounts, customers, suppliers | أرصدة الحسابات والعملاء والموردين | zero | | zero=Start from zero~البدء من الصفر ; carry=Closing balance becomes the opening balance~الرصيد الختامي يصبح افتتاحياً ; asis=Leave as they are~تركها كما هي
 #@FIELD: stock | choice | Stock quantities | كميات المخزون | zero | | zero=Start from zero~البدء من الصفر ; carry=Quantity on hand becomes the opening quantity~الكمية الحالية تصبح افتتاحية ; asis=Leave as they are~تركها كما هي
 #@FIELD: serial | choice | Document numbers | أرقام المستندات | asis | | asis=Leave as they are (each branch keeps its numbers)~تركها كما هي (كل فرع يحتفظ بأرقامه) ; restart=Start again from 1~تبدأ من 1 ; continue=Continue after the old year~تكمل بعد السنة القديمة
 #@FIELD: fixnum | text | Fixed first numbers (optional)  e.g. 05=1001, 02/04=50001 | أرقام بداية ثابتة (اختياري)  مثل 05=1001 و 02/04=50001 | |
-#@FIELD: links | choice | Server and server links (year in db) | السيرفر وروابط السيرفرات (السنة في db) | year | | year=Change only the year to the new year~تغيير السنة فقط إلى السنة الجديدة ; asis=Leave as they are~تركها كما هي
 #@GROUP: Delete these from the NEW year (the old year keeps everything) | يُحذف من السنة الجديدة (وتبقى كاملة في القديمة)
 #@FIELD: d_sales | check | Sales invoices and returns  [sales_hdr, sales_dtl, d_sales_hdr, d_sales_dtl] | فواتير ومرتجعات المبيعات | 1 |
 #@FIELD: d_purch | check | Purchase invoices and returns  [pu_hdr, pu_dtl, d_pu_hdr, d_pu_dtl] | فواتير ومرتجعات المشتريات | 1 |
@@ -33,7 +34,7 @@
 #  A table that an older TreeSoft version does not have is simply skipped.
 #  To add something: a #@FIELD line above and a line here.
 #  pos_hash (the chain of the electronic invoices: counter and last hash) is
-#  never touched. pos_esend (the log of what was sent to ZATCA) is emptied by
+#  never touched (only a NEW company starts without it). pos_esend (the log of what was sent to ZATCA) is emptied by
 #  default, as TreeSoft's own formate_db does. The NAMES IN BRACKETS in the #@FIELD lines are only
 #  shown: what is deleted is this list - keep the two the same.
 #  A table in dbmstr.tbl_to_copy (TreeSoft's own list of what a new year keeps)
@@ -239,14 +240,20 @@ function Get-TaxMoves([string]$db, [DateTime]$s, [DateTime]$e) {
 #  name the database of another server in their column db (db01y2026). In the NEW
 #  database only the four digits of the YEAR become the new year; the company
 #  number, the server, the login and every other column stay as they are.
+#  (Only when a NEW company is made: links of the old number get the new number.)
 #  A db that is not written like a year (db + number + y + 4 digits) is left.
 #  The passwords in these tables are never read or shown.
 # =============================================================================
 $lnkIs = '(' + (@(@('[0-9]', '[0-9][0-9]', '[0-9][0-9][0-9]') | ForEach-Object { "LTRIM(RTRIM(db)) COLLATE Latin1_General_BIN LIKE N'[dD][bB]" + $_ + "[yY][0-9][0-9][0-9][0-9]'" }) -join ' OR ') + ')'
 # (STUFF gives NULL, never an error, for a text that is too short)
-function Link-New([string]$y) { return 'STUFF(LTRIM(RTRIM(db)), LEN(LTRIM(RTRIM(db))) - 3, 4, ' + (N $y) + ')' }
+# $from -> $to: only for a NEW company, the links of the old number get the new one
+function Link-New([string]$y, [string]$from, [string]$to) {
+    $x = 'STUFF(LTRIM(RTRIM(db)), LEN(LTRIM(RTRIM(db))) - 3, 4, ' + (N $y) + ')'
+    if ($from -and $to -and ($from -ne $to)) { $x = "CASE WHEN LTRIM(RTRIM(db)) COLLATE Latin1_General_BIN LIKE N'[dD][bB]" + $from + "[yY][0-9][0-9][0-9][0-9]' THEN STUFF(" + $x + ', 3, 2, ' + (N $to) + ') ELSE ' + $x + ' END' }
+    return $x
+}
 # one entry per row: @{ t = table; id; s = server; o = db now; n = db then ('' = not a year) }
-function Get-Links([string]$db, [string]$y) {
+function Get-Links([string]$db, [string]$y, [string]$from, [string]$to) {
     $l = @()
     foreach ($t in @('server', 'server_links')) {
         if (-not (SqlVal ("SELECT CASE WHEN OBJECT_ID(N'dbo." + $t + "', N'U') IS NOT NULL THEN COL_LENGTH(N'dbo." + $t + "', N'db') END") $db)) { continue }
@@ -256,16 +263,184 @@ function Get-Links([string]$db, [string]$y) {
             if (SqlVal "SELECT COL_LENGTH(N'dbo.server_links', N'server_id')" $db) { $id = '[server_id]' }
             if (SqlVal "SELECT COL_LENGTH(N'dbo.server_links', N'server_name')" $db) { $sv = '[server_name]' }
         }
-        foreach ($r in @(SqlRows ('SELECT ' + $id + ' AS i, ' + $sv + " AS s, ISNULL(db, N'') AS o, CASE WHEN " + $lnkIs + ' THEN ' + (Link-New $y) + " ELSE N'' END AS n FROM dbo." + $t + ' ORDER BY 1, 2, 3') $db)) {
-            $l += @{ t = $t; id = ([string]$r.i).Trim(); s = ([string]$r.s).Trim(); o = ([string]$r.o).Trim(); n = ([string]$r.n).Trim() }
+        foreach ($r in @(SqlRows ('SELECT ' + $id + ' AS i, ' + $sv + " AS s, ISNULL(db, N'') AS o, CASE WHEN " + $lnkIs + ' THEN ' + (Link-New $y $from $to) + " ELSE N'' END AS n FROM dbo." + $t + ' ORDER BY 1, 2, 3') $db)) {
+            $l += @{ t = $t; id = ([string]$r.i).Trim(); s = ([string]$r.s).Trim(); o = ([string]$r.o).Trim([char[]]' '); n = ([string]$r.n).Trim([char[]]' ') }
         }
     }
     return $l
 }
-# everything in db before the four digits of the year (db + company number + y), of
-# every row: it must be the same before and after, or nothing is saved
-function Link-Heads($l) { return (@($l | ForEach-Object { $h = $_.o; if ($_.n) { $h = $h.Substring(0, $h.Length - 4) }; $_.t + '|' + $_.id + '|' + $_.s + '|' + $h } | Sort-Object -CaseSensitive) -join "`n") }
+# what every row must hold afterwards, worked out here a second time and not by SQL
+# Server: the four digits of the year, and for a new company the old number; anything
+# else must be the same before and after, or nothing is saved
+function Link-Want($l, [string]$y, [string]$from, [string]$to) {
+    return (@($l | ForEach-Object {
+        $h = $_.o
+        if ($_.n -and ($h -match '^([dD][bB])([0-9]{1,3})([yY])[0-9]{4}$')) { $q = $Matches[2]; if ($from -and $to -and ($q -eq $from)) { $q = $to }; $h = $Matches[1] + $q + $Matches[3] + $y }
+        $_.t + '|' + $_.id + '|' + $_.s + '|' + $h
+    } | Sort-Object -CaseSensitive) -join "`n")
+}
+function Link-Is($l) { return (@($l | ForEach-Object { $_.t + '|' + $_.id + '|' + $_.s + '|' + $_.o } | Sort-Object -CaseSensitive) -join "`n") }
 function Link-Name($x) { return '    ' + $x.t + '   ' + ($x.id + ' ' + $x.s).Trim() + [string][char]0x200E + ':  ' }
+# =============================================================================
+#  ANOTHER COMPANY NUMBER = A NEW COMPANY (Dec 2026, owner). The copy becomes the first
+#  year of company 02, 03 ..: a NEW ROW in <master>.dbo.companys, made from the row
+#  of the old company. The old row is never changed, and a number that is used
+#  anywhere is refused. In the new row:
+#    * name, CRN and tax ID are the ones that were pasted;
+#    * is_einv_p2 and is_production (beside einv_p2_date) and the automatic sending
+#      are 0, and the ZATCA certificate, keys and activation codes ($coFresh) are NOT
+#      copied: its invoices must never go out in the name of the old company;
+#    * everything else (settings, address, phone, logo) is copied.
+# =============================================================================
+$coFresh = @('comp_guid', 'guid_day', 'guid_dt', 'min_start', 'min_lastlgin', 'min_givdays', 'min_mref', 'ts_custno', 'z_cert_pem', 'z_key_pem', 'z_secret_txt', 'z_csr_csr', 'whatsapp_tokn', 'whatsphon', 'ai_key', 'ai_token', 'ai_agree')
+$coZero = @('is_einv_p2', 'is_production', 'einv_p2_sync_actv', 'whatsapp_actv', 'ai_actv')
+# where a year database keeps the number of its company
+$coCols = @(@('branchs', 'company'), @('slcenters', 'dp_comp'), @('pucenters', 'dp_comp'), @('accbak', 'a_comp'), @('whbins00', 'company'))
+$coSame = T 'The same company - nothing to write' 'نفس الشركة - لا حاجة للكتابة'
+$coAsk = T 'WRITE or PASTE the 3 lines ...' 'اكتب أو الصق الأسطر الثلاثة ...'
+
+# The three lines in any order, with or without a label ("CRN: ..."), as a table from
+# Excel or Word (tabs, titles in their own cells) or in one line with | between them. The
+# numbers tell themselves apart: a tax ID has 15 digits, a CRN 10; a label goes before
+# that. n = name, c = CRN, x = tax ID, more = other text or numbers were left over.
+# (it runs in the small window too, so it uses nothing from outside)
+function Read-Company([string]$t) {
+    $r = @{ n = ''; c = ''; x = ''; more = $false }
+    $sure = @{ n = $false; c = $false; x = $false }      # found beside its own label
+    $no = '(\s*(no\.?|nr\.?|num(ber)?\.?|id|\#))*'
+    $lab = @{
+        n = '((company|trade|trading|commercial|legal|business|seller|customer)\s*)?name(\s*of\s*(the\s*)?company)?|company|اسم\s*(الشركة|المؤسسة|المنشأة|المنشاة|المكلف|النشاط)|(ال)?اسم(\s*(التجاري|القانوني|الشركة))?|الشركة|المؤسسة|المنشأة'
+        c = '(crn|c\.?\s?r\.?|(commercial|company)\s*regist\w*|unified)' + $no + '|(ال)?(رقم\s*)?(ال)?(سجل(\s*(ال)?تجاري)?|موحد)(\s*للمنشأة)?'
+        x = '(vat|tax|trn)(\s*(regist\w*|identification))?' + $no + '|(ال)?(رقم\s*)?((ال)?تسجيل\s*)?(ال)?(ضريبي|ضريبة)'
+    }
+    $t = ($t -replace '[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]', '') -replace '\u00A0', ' '
+    $t = $t.Trim()
+    if (($t.Length -gt 2) -and $t.StartsWith('"') -and $t.EndsWith('"') -and ($t -match '[\r\n]')) { $t = $t.Substring(1, $t.Length - 2).Replace('""', '"') }
+    $l = @($t -split '[\r\n\t\u000B\u2028\u2029]+' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($l.Count -eq 1) { $l = @($l[0] -split '[|;\u061B]' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
+    $next = ''; $row = 0      # a title in a cell of its own says what the next cell is
+    foreach ($p in $l) {
+        # Arabic digits count as digits, but the name keeps the ones it was written with
+        $q = $p
+        for ($i = 0; $i -lt 10; $i++) { $q = $q.Replace([string][char](0x0660 + $i), [string]$i).Replace([string][char](0x06F0 + $i), [string]$i) }
+        $k = ''
+        foreach ($z in @('n', 'c', 'x')) { if ($q -match ('^(?i)(' + $lab[$z] + ')\s*[:=.\-]?$')) { $k = $z; break } }
+        if ($k) { $row++; $next = $k; if ($row -gt 1) { $next = '' }; continue }
+        $row = 0
+        $num = ''
+        foreach ($m in [regex]::Matches($q, '[0-9](?:[ \-]?[0-9])*')) { $v = $m.Value -replace '[ \-]', ''; if ($v.Length -gt $num.Length) { $num = $v } }
+        $rest = $q -replace '[0-9](?:[ \-]?[0-9])*', ' '
+        $isX = $rest -match '(?i)\bVAT|\bTAX|\bTRN\b|ضريب'
+        $isC = $rest -match '(?i)\bC\.?\s?R\b|\bCRN\b|regist|سجل|موحد'
+        $only = (($rest -replace '[\s:;.,\-#()=/|\u060C]+', '') -eq '')
+        $own = $false
+        if (($num.Length -ge 5) -and ($only -or $isX -or $isC)) {
+            if ($isX) { $k = 'x'; $own = $true } elseif ($isC) { $k = 'c'; $own = $true }
+            elseif (($next -eq 'c') -or ($next -eq 'x')) { $k = $next; $own = $true }
+            elseif ($num.Length -gt 12) { $k = 'x' } else { $k = 'c' }
+        } else {
+            $k = 'n'; $own = ($next -eq 'n')
+            $num = $p
+            if ($p -match ('^(?i)(' + $lab.n + ')\s*[:=]\s*(?<v>.+)$')) { $num = $Matches['v']; $own = $true }
+            $num = ($num.Replace('|', ' - ') -replace '[\u0000-\u001F]', ' ' -replace '\s+', ' ').Trim()
+            if ($num -notmatch '\p{L}') { $r.more = $true; $next = ''; continue }
+        }
+        $next = ''
+        if (-not $r[$k]) { $r[$k] = $num; $sure[$k] = $own }
+        elseif ($r[$k] -cne $num) { $r.more = $true; if ($own -and (-not $sure[$k])) { $r[$k] = $num; $sure[$k] = $true } }
+    }
+    return $r
+}
+function Company-Good($r) { return ([bool]$r.n -and ($r.n.IndexOf('|') -lt 0) -and ($r.c -match '^[0-9]{10}$') -and ($r.x -match '^3[0-9]{13}3$')) }
+# one line for the list of the form, and back
+function Company-Line($r) { return $r.n + [string][char]0x200E + '  |  CRN ' + $r.c + '  |  VAT ' + $r.x }
+function Company-Of([string]$s) {
+    if ($s -match '^(.+?)\u200E?\s*\|\s*CRN ([0-9]{10})\s*\|\s*VAT (3[0-9]{13}3)$') { return @{ n = $Matches[1].Trim(); c = $Matches[2]; x = $Matches[3]; more = $false } }
+    return $null
+}
+
+# THE SMALL WINDOW: three lines written or pasted at once. What was copied is already
+# in it when it looks right. Below it what was understood; OK only when all three are
+# good. Returns the lines, '' = cancelled. (its own thread: the clipboard needs STA,
+# which PowerShell 2.0 does not give)
+$coWin = @'
+param($fn, $pre)
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Set-Item function:Read-Company ([ScriptBlock]::Create($fn))
+if (-not $pre) {
+    try { $c = [string][System.Windows.Forms.Clipboard]::GetText(); if ($c.Length -lt 2000) { $r = Read-Company $c; if ($r.n -and (-not $r.more) -and ($r.c.Length -eq 10) -and ($r.x.Length -eq 15)) { $pre = $c } } } catch { }
+}
+$f = New-Object System.Windows.Forms.Form
+$f.Text = 'New company  |  شركة جديدة'
+$f.ClientSize = New-Object System.Drawing.Size(560, 330)
+$f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
+$f.StartPosition = 'CenterScreen'; $f.TopMost = $true; $f.ShowInTaskbar = $true
+$f.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+$h = New-Object System.Windows.Forms.Label
+$h.SetBounds(14, 10, 532, 44)
+$h.Text = "Paste the 3 lines at once, in any order: company name, CRN, tax ID`r`nالصق الأسطر الثلاثة مرة واحدة بأي ترتيب: اسم الشركة، السجل التجاري، الرقم الضريبي"
+$b = New-Object System.Windows.Forms.TextBox
+$b.Multiline = $true; $b.AcceptsReturn = $true; $b.ScrollBars = 'Vertical'; $b.SetBounds(14, 60, 532, 96)
+$s = New-Object System.Windows.Forms.Label
+$s.SetBounds(14, 166, 532, 112); $s.UseMnemonic = $false
+$ok = New-Object System.Windows.Forms.Button
+$ok.Text = 'OK  |  موافق'; $ok.SetBounds(290, 288, 124, 32); $ok.DialogResult = 'OK'
+$no = New-Object System.Windows.Forms.Button
+$no.Text = 'Cancel  |  إلغاء'; $no.SetBounds(422, 288, 124, 32); $no.DialogResult = 'Cancel'
+$show = {
+    $r = Read-Company $b.Text
+    $yes = [string][char]0x2714; $miss = [string][char]0x2716; $lr = [string][char]0x200E
+    $a = $miss + '  Company name  |  اسم الشركة' + $lr + ':  '; if ($r.n) { $a = $yes + $a.Substring(1) + $r.n + $lr }
+    $g1 = $r.c -match '^[0-9]{10}$'; $g2 = $r.x -match '^3[0-9]{13}3$'; $g0 = [bool]$r.n -and ($r.n.IndexOf('|') -lt 0)
+    $c = $miss + '  CRN  |  السجل التجاري' + $lr + ':  ' + $r.c; if ($g1) { $c = $yes + $c.Substring(1) } else { $c += '   (10 digits | أرقام)' }
+    $x = $miss + '  Tax ID  |  الرقم الضريبي' + $lr + ':  ' + $r.x; if ($g2) { $x = $yes + $x.Substring(1) } else { $x += '   (15 digits, 3 ... 3 | رقماً)' }
+    $m = ''; if ($r.more) { $m = 'There was more text - only these three are used. Check them.  |  يوجد نص آخر - تُستخدم هذه الثلاثة فقط. راجعها.' }
+    $s.Text = $a + "`r`n" + $c + "`r`n" + $x + "`r`n" + $m
+    $ok.Enabled = ($g0 -and $g1 -and $g2)
+    if ($ok.Enabled -and $r.more) { $s.ForeColor = [System.Drawing.Color]::Chocolate } elseif ($ok.Enabled) { $s.ForeColor = [System.Drawing.Color]::DarkGreen } else { $s.ForeColor = [System.Drawing.Color]::Firebrick }
+}
+$b.Add_TextChanged($show)
+$f.Controls.AddRange(@($h, $b, $s, $ok, $no))
+$f.CancelButton = $no
+$b.Text = (@($pre -split '[\r\n]+') -join "`r`n").Trim()
+& $show
+# the program starts PowerShell hidden, and Windows hides the first window of it too
+$f.Add_Shown({ $f.Visible = $true; $f.WindowState = 'Normal'; $f.Activate(); [void]$b.Focus(); $b.SelectAll() })   # (all marked: Ctrl+V puts the new lines in place of it)
+$k = $f.ShowDialog()
+if ($k -eq 'OK') { $b.Text } else { '' }
+$f.Dispose()
+'@
+function Ask-Company([string]$pre) {
+    $rs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
+    $rs.ApartmentState = 'STA'; $rs.ThreadOptions = 'ReuseThread'; $rs.Open()
+    $ps = [System.Management.Automation.PowerShell]::Create()
+    try {
+        $ps.Runspace = $rs
+        [void]$ps.AddScript($coWin).AddArgument([string]${function:Read-Company}).AddArgument($pre)
+        $o = @($ps.Invoke())
+        if ($o.Count -eq 0) { if ($ps.Streams.Error.Count -gt 0) { throw $ps.Streams.Error[0].Exception }; return '' }
+        return [string]$o[$o.Count - 1]
+    } finally { $ps.Dispose(); $rs.Close() }
+}
+# the last company that was written, for "Cancel" (the form only sends what is chosen)
+$coFile = Join-Path $OutDir 'new-company.txt'
+# the number this file put in the form itself: only that one is changed again with the source
+$noFile = Join-Path $OutDir 'new-company-no.txt'
+function Set-Company($r) {
+    if ($r) { $x = Company-Line $r; Set-Choices 'cinfo' @($coSame, $coAsk, $x); Set-Field 'cinfo' $x } else { Set-Choices 'cinfo' @($coSame, $coAsk); Set-Field 'cinfo' $coSame }
+    try { if ($r) { [System.IO.File]::WriteAllText($coFile, (Company-Line $r)) } elseif (Test-Path -LiteralPath $coFile) { [System.IO.File]::Delete($coFile) } } catch { }
+}
+# every company number that is taken: number -> where it was found
+function Used-Numbers([string]$m) {
+    $u = @{}
+    foreach ($t in @('companys', 'years')) {
+        if ($m -and (SqlVal ("SELECT OBJECT_ID(N'dbo." + $t + "')") $m)) { foreach ($r in (SqlRows ('SELECT DISTINCT comp_id FROM dbo.' + $t) $m)) { $k = ([string]$r.comp_id).Trim().PadLeft(2, '0'); if (-not $u.ContainsKey($k)) { $u[$k] = $m + '.' + $t } } }
+    }
+    # (the renamed copy of a try that failed does not hold its number: it can be tried again)
+    foreach ($r in (SqlRows "SELECT name FROM sys.databases WHERE name LIKE N'db[0-9][0-9]y[0-9][0-9][0-9][0-9]%' AND name NOT LIKE N'%[_]failed[_]%'")) { $k = ([string]$r.name).Substring(2, 2); if (-not $u.ContainsKey($k)) { $u[$k] = [string]$r.name } }
+    return $u
+}
+function Free-Number($u) { for ($i = 1; $i -lt 100; $i++) { if (-not $u.ContainsKey($i.ToString('00'))) { return $i.ToString('00') } }; return '' }
 function Show8([string]$t) { $t = $t.Trim(); if ($t.Length -eq 8) { return $t.Insert(6, '-').Insert(4, '-') }; return $t }
 # "05=1001, 02/04=50001" -> one entry per branch and type: key 'branch|type' = first number
 function Read-Fix([string]$s, [string]$db) {
@@ -305,6 +480,30 @@ if ($Phase -eq 'Init') {
         try { $b = [string](SqlVal "DECLARE @p nvarchar(512); EXEC master.dbo.xp_instance_regread N'HKEY_LOCAL_MACHINE', N'Software\Microsoft\MSSQLServer\MSSQLServer', N'BackupDirectory', @p OUTPUT; SELECT @p") } catch { }
         Set-Field 'bak' $b
     }
+    # ---- the company number, and what was written for a new company
+    $cc = $cur.Substring(2, 2)
+    $chg = [string]$V['_changed']
+    $have = Company-Of ([string]$V['cinfo'])
+    $num = ([string]$V['comp']).Trim()
+    $mine = ''
+    try { if ($chg -and (Test-Path -LiteralPath $noFile)) { $mine = [System.IO.File]::ReadAllText($noFile).Trim() } } catch { }
+    if ((-not $num) -or ($num -eq $mine)) { $num = $cc; $typed = $false } else { $typed = $true }
+    if ($chg -eq '') { $have = $null }
+    elseif ($V['cinfo'] -eq $coAsk) {
+        $have = $null
+        try { if (Test-Path -LiteralPath $coFile) { $have = Company-Of ([System.IO.File]::ReadAllText($coFile)) } } catch { }
+        $pre = ''; if ($have) { $pre = $have.n + "`r`n" + $have.c + "`r`n" + $have.x }
+        try { $r = Read-Company (Ask-Company $pre); if (Company-Good $r) { $have = $r } } catch { Warn ($_.Exception.GetBaseException().Message) }
+    }
+    if ($have -and ($num -eq $cc)) {
+        # details of another company need another number: the first free one, to be changed as wished
+        try { $f = Free-Number (Used-Numbers (Get-Master $cur)); if ($f) { $num = $f; $typed = $false; Info ((T 'New company number (you can change it):' 'رقم الشركة الجديدة (يمكنك تغييره):') + ' ' + $f) } } catch { }
+    }
+    if ((-not $have) -and ($chg -eq 'cinfo') -and ($V['cinfo'] -eq $coSame)) { $num = $cc; $typed = $false }
+    if (-not $typed) { try { [System.IO.File]::WriteAllText($noFile, $num) } catch { } }
+    Set-Field 'comp' $num
+    Set-Company $have
+    if ($have) { Info ((T 'New company:' 'شركة جديدة:') + '  ' + (Company-Line $have)) }
     Info ('Company:  ' + $yrName[$cur] + '   ' + $cur + '  |  الشركة')
     try { Show-Numbers $cur } catch { }
     return
@@ -316,14 +515,24 @@ $year = ([string]$V['year']).Trim()
 $bak = ([string]$V['bak']).Trim().TrimEnd('\')
 if ($years -notcontains $src) { Stop-Bad (T 'Choose the year to copy from.' 'اختر السنة المنسوخ منها.') }
 if ($year -notmatch '^20[0-9][0-9]$') { Stop-Bad (T 'Write the new year with 4 digits, for example 2027.' 'اكتب السنة الجديدة بأربعة أرقام، مثل 2027.') }
-$comp = $src.Substring(2, 2)
+$srcComp = $src.Substring(2, 2)
 $oldYear = $src.Substring(5)
-if ([int]$year -le [int]$oldYear) { Stop-Bad (T 'The new year must be after the year it is copied from.' 'يجب أن تكون السنة الجديدة بعد السنة المنسوخ منها.') }
+$comp = ([string]$V['comp']).Trim()
+for ($i = 0; $i -lt 10; $i++) { $comp = $comp.Replace([string][char](0x0660 + $i), [string]$i) }
+if (-not $comp) { $comp = $srcComp }
+if (($comp -notmatch '^[0-9]{1,2}$') -or (([int]$comp -eq 0) -and ($comp.PadLeft(2, '0') -ne $srcComp))) { Stop-Bad (T 'Write the company number with 2 digits, 01 to 99.' 'اكتب رقم الشركة برقمين من 01 إلى 99.') }
+$comp = $comp.PadLeft(2, '0')
+$newCo = ($comp -ne $srcComp)      # $comp = the company of the NEW year, $srcComp = of the old one
+$co = Company-Of ([string]$V['cinfo'])
+if ($co -and (-not $newCo)) { Stop-Bad ((T 'You wrote a new company, but the company number is still the old one. Write a new number, or choose "The same company":' 'كتبت بيانات شركة جديدة لكن رقم الشركة ما زال القديم. اكتب رقماً جديداً أو اختر "نفس الشركة":') + ' ' + $srcComp) }
+if ($newCo) {
+    if ([int]$year -lt [int]$oldYear) { Stop-Bad (T 'The year of the new company must not be before the year it is copied from.' 'يجب ألا تكون سنة الشركة الجديدة قبل السنة المنسوخ منها.') }
+} elseif ([int]$year -le [int]$oldYear) { Stop-Bad (T 'The new year must be after the year it is copied from.' 'يجب أن تكون السنة الجديدة بعد السنة المنسوخ منها.') }
 $new = 'db' + $comp + 'y' + $year
 if (SqlVal ('SELECT DB_ID(' + (N $new) + ')')) { Stop-Bad ((T 'This year already exists and is never overwritten:' 'هذه السنة موجودة ولا تتم الكتابة فوقها أبداً:') + ' ' + $new) }
 $like = @(SqlRows ('SELECT name FROM sys.databases WHERE name LIKE ' + (N ($new + '[_]%')) + ' ORDER BY name') | ForEach-Object { [string]$_.name })
 if ($like.Count -gt 0) { Warn ((T 'Other databases carry this year in their name (an earlier try?). They are not touched:' 'قواعد أخرى تحمل هذه السنة في اسمها (محاولة سابقة؟). لن يتم المساس بها:') + ' ' + ($like -join ', ')) }
-$newer = @($years | Where-Object { ($_.Substring(2, 2) -eq $comp) -and ([int]$_.Substring(5) -gt [int]$src.Substring(5)) })
+$newer = @($years | Where-Object { ($_.Substring(2, 2) -eq $srcComp) -and ([int]$_.Substring(5) -gt [int]$src.Substring(5)) })
 if ($newer.Count -gt 0) { Warn ((T 'This company has a newer year than the one you copy from. Usually the newest year is copied:' 'لهذه الشركة سنة أحدث من المنسوخ منها. عادةً تُنسخ أحدث سنة:') + ' ' + ($newer -join ', ')) }
 if ([int]$year -gt [int]$src.Substring(5) + 1) { Warn ((T 'The new year is not the year right after' 'السنة الجديدة ليست السنة التالية مباشرة لـ') + ' ' + $src.Substring(5)) }
 $st = [string](SqlVal ('SELECT state_desc FROM sys.databases WHERE name = ' + (N $src)))
@@ -335,6 +544,28 @@ if ($mst) { Keep-Open $mst }
 if ((-not $mst) -or (-not (SqlVal "SELECT OBJECT_ID(N'dbo.years')" $mst))) { Stop-Bad (T 'The master database (dbmstr) with the list of years was not found, so TreeSoft could not open the new year.' 'لم يتم العثور على القاعدة الرئيسية (dbmstr) التي فيها قائمة السنوات، فلن يستطيع تري سوفت فتح السنة الجديدة.') }
 if ([int](SqlVal ('SELECT COUNT(*) FROM dbo.years WHERE comp_id = ' + (N $comp) + ' AND yrcode = ' + (N $year)) $mst) -gt 0) { Stop-Bad ((T 'This year is already in the list of years of' 'هذه السنة موجودة في قائمة السنوات في') + ' ' + $mst) }
 if ([string](SqlVal "SELECT CAST(DATABASEPROPERTYEX(DB_NAME(), 'Updateability') AS nvarchar(30))" $mst) -ne 'READ_WRITE') { Stop-Bad ($mst + ': READ ONLY') }
+if ($newCo) {
+    $m2 = "SELECT CASE WHEN OBJECT_ID(N'dbo.companys', N'U') IS NOT NULL THEN COL_LENGTH(N'dbo.companys', N'"
+    if ((-not (SqlVal ($m2 + "comp_name') END") $mst)) -or (-not (SqlVal ($m2 + "tax_no') END") $mst))) { Stop-Bad (T 'This TreeSoft version has no list of companies (companys) that can be used.' 'لا توجد في هذه النسخة قائمة شركات (companys) يمكن استخدامها.') }
+    # a number that is used anywhere is never touched
+    $usedNo = Used-Numbers $mst
+    if ($usedNo.ContainsKey($comp)) { Stop-Bad ((T 'This company number is already used and is never overwritten:' 'رقم الشركة هذا مستخدم ولا تتم الكتابة فوقه أبداً:') + ' ' + $comp + '  (' + $usedNo[$comp] + ')   ' + (T 'The first free number:' 'أول رقم متاح:') + ' ' + (Free-Number $usedNo)) }
+    if ([int](SqlVal ('SELECT COUNT(*) FROM dbo.companys WHERE comp_id = ' + (N $srcComp)) $mst) -ne 1) { Stop-Bad ((T 'The old company is not in the list of companies, so a new one cannot be made from it:' 'الشركة القديمة غير موجودة في قائمة الشركات، فلا يمكن إنشاء شركة جديدة منها:') + ' ' + $srcComp) }
+    # the three lines are needed: the small window asks for them if they are missing
+    if (-not $co) {
+        if ($Phase -eq 'Run') { Stop-Bad (T 'The new company needs its name, CRN and tax ID.' 'الشركة الجديدة تحتاج إلى الاسم والسجل التجاري والرقم الضريبي.') }
+        Step (T 'Write or paste the name, CRN and tax ID of the new company in the small window' 'اكتب أو الصق اسم الشركة الجديدة والسجل والرقم الضريبي في النافذة الصغيرة')
+        $r = Read-Company (Ask-Company '')
+        if (-not (Company-Good $r)) { Stop-Bad (T 'The new company needs its name, CRN and tax ID.' 'الشركة الجديدة تحتاج إلى الاسم والسجل التجاري والرقم الضريبي.') }
+        $co = $r
+        Set-Company $co
+    }
+    # how many letters the two name columns take
+    $coLen = @{ comp_name = 0; comp_ename = 0 }
+    foreach ($r in (SqlRows "SELECT name, CAST(max_length AS int) / CASE WHEN system_type_id IN (231, 239) THEN 2 ELSE 1 END AS n FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.companys') AND name IN (N'comp_name', N'comp_ename')" $mst)) { $coLen[([string]$r.name).ToLower()] = [int]$r.n }
+    $m2 = $coLen['comp_name']
+    if (($m2 -gt 0) -and ($co.n.Length -gt $m2)) { Stop-Bad ((T 'The company name is too long. Letters allowed:' 'اسم الشركة طويل جداً. الحروف المسموحة:') + ' ' + $m2) }
+}
 if (-not $bak) { Stop-Bad (T 'Choose the backup folder.' 'اختر مجلد النسخة الاحتياطية.') }
 
 # carried balances already contain the documents, so those must go
@@ -367,12 +598,15 @@ function Server-HasFile([string]$f) {
 }
 foreach ($d in @($files | ForEach-Object { Split-Path -Parent ([string]$_.physical_name) } | Sort-Object -Unique)) {
     foreach ($x in @(($new + '.mdf'), ($new + '_log.ldf'), ($new + '.ldf'))) {
+        # (the files of an earlier try that failed: that copy is attached under its own name,
+        # the new files get another name beside them)
+        if (SqlVal ('SELECT TOP 1 1 FROM sys.master_files WHERE physical_name = ' + (N ($d + '\' + $x)) + ' AND DB_NAME(database_id) LIKE ' + (N ($new.Replace('_', '[_]') + '[_]failed[_]%')))) { continue }
         if (Server-HasFile ($d + '\' + $x)) { Stop-Bad ((T 'A database file with the new name already exists - maybe a detached year with data. Nothing was done. Attach it if it is the real year, otherwise move it away first:' 'يوجد ملف قاعدة بيانات بالاسم الجديد - ربما سنة مفصولة فيها بيانات. لم يتم عمل شيء. أرفقها إن كانت السنة الحقيقية وإلا انقلها أولاً:') + ' ' + $d + '\' + $x) }
     }
 }
 
 # the dates the new year accepts, from the row of the old year
-$row = @(SqlRows ('SELECT TOP 1 * FROM dbo.years WHERE comp_id = ' + (N $comp) + ' ORDER BY CASE WHEN yrcode = ' + (N $oldYear) + ' THEN 0 ELSE 1 END, yrcode DESC') $mst)
+$row = @(SqlRows ('SELECT TOP 1 * FROM dbo.years WHERE comp_id = ' + (N $srcComp) + ' ORDER BY CASE WHEN yrcode = ' + (N $oldYear) + ' THEN 0 ELSE 1 END, yrcode DESC') $mst)
 # THE NEW YEAR GETS EXACTLY ITS OWN YEAR. The stored end of the old year says
 # nothing by itself: it is often made longer to go on working in it (TreeSoft's
 # own sample year is 2025-01-01 .. 2026-12-31), and adding years to such an end
@@ -406,6 +640,10 @@ foreach ($t in $kill) {
     if (($keepList -contains $t.ToLower()) -and (@('customers', 'suppliers', 'items') -notcontains $t.ToLower())) { Stop-Bad ((T 'TreeSoft keeps this table in a new year (dbmstr.tbl_to_copy), so it is not emptied:' 'يحتفظ تري سوفت بهذا الجدول في السنة الجديدة (dbmstr.tbl_to_copy) فلا يتم تفريغه:') + ' ' + $t) }
 }
 
+# a NEW company starts its own chain of e-invoices: neither the chain nor the send log of
+# the old company may be in it, whatever is ticked
+if ($newCo) { foreach ($t in @('pos_hash', 'pos_esend')) { if (($kill -notcontains $t) -and (SqlVal ('SELECT OBJECT_ID(N''dbo.' + $t + ''', N''U'')') $src)) { [void]$kill.Add($t) } } }
+
 # fixed first numbers: never a number that a document KEPT in the new year
 # already has (that box not ticked) - two documents would get the same number
 $fix = Read-Fix ([string]$V['fixnum']) $src
@@ -431,7 +669,32 @@ $who = @(SqlRows ("SELECT DISTINCT ISNULL(s.host_name, N'?') AS h FROM sys.syspr
     " WHERE x.spid <> @@SPID AND x.dbid = DB_ID(" + (N $src) + ") AND ISNULL(s.program_name, N'') NOT LIKE N'SQL Manager%'"))
 if ($who.Count -gt 0) { Warn ((T 'Still connected to the old year - what they save from now on will NOT be in the new year. Ask them to stop until this is finished:' 'ما زالوا متصلين بالسنة القديمة - ما يحفظونه من الآن لن يكون في السنة الجديدة. اطلب منهم التوقف حتى ينتهي هذا:') + ' ' + (@($who | ForEach-Object { ([string]$_.h).Trim() } | Sort-Object -Unique) -join ', ')) }
 
-Plan ('Company:  ' + $yrName[$src] + '   ' + $oldYear + '  ->  ' + $year + '  |  الشركة')
+if ($newCo) {
+    $mark = [string][char]0x200E
+    $nowName = $co.n + $mark + ' (' + $comp + ')'
+    Plan ((T 'NEW COMPANY:' 'شركة جديدة:') + '  ' + $nowName + '   ' + $year)
+    Plan ('    CRN:  ' + $co.c + '      ' + $mark + 'Tax ID:  ' + $co.x)
+    Plan (T ('Copied from:  ' + $yrName[$src] + '   ' + $oldYear) 'منسوخة من')
+    Plan (T ('New row in ' + $mst + '.dbo.companys: ' + $comp + '. The row of company ' + $srcComp + ' stays exactly as it is.') 'سطر جديد في جدول الشركات، وسطر الشركة القديمة يبقى كما هو تماماً')
+    $coHas = @{}
+    foreach ($r in (SqlRows "SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.companys')" $mst)) { $coHas[([string]$r.name).ToLower()] = 1 }
+    Plan ('    ' + (T 'E-invoice of the new company (is_einv_p2, is_production) = 0 until you link it' 'الربط مع الزكاة للشركة الجديدة (is_einv_p2, is_production) = 0 حتى تربطها'))
+    Plan ('    ' + (T 'NOT copied: ZATCA certificate and keys, activation codes, WhatsApp and AI keys' 'لا يُنسخ: شهادة ومفاتيح الزكاة ورموز التفعيل ومفاتيح واتساب والذكاء الاصطناعي'))
+    Plan ('    ' + (T 'COPIED - change them in TreeSoft afterwards: address, phone, logo, branch names' 'يُنسخ - غيّره بعد ذلك من تري سوفت: العنوان والهاتف والشعار وأسماء الفروع'))
+    if (-not $coHas.ContainsKey('other_id')) { Warn (T 'This TreeSoft version has no place for the CRN (companys.other_id), so it is not saved.' 'لا يوجد في هذه النسخة مكان للسجل التجاري (companys.other_id) فلن يُحفظ.') }
+    $twin = @(SqlRows ('SELECT comp_id FROM dbo.companys WHERE LTRIM(RTRIM(tax_no)) = ' + (N $co.x)) $mst | ForEach-Object { ([string]$_.comp_id).Trim() })
+    if ($twin.Count -gt 0) { Warn ((T 'Another company already has this tax ID - is it right?' 'شركة أخرى لها نفس الرقم الضريبي - هل هو صحيح؟') + ' ' + ($twin -join ', ')) }
+    # nothing of the old company's business should be in the new one
+    $left = @()
+    foreach ($x in @(@('d_sales', 'sales invoices'), @('d_purch', 'purchase invoices'), @('d_pos', 'point of sale'), @('d_sto', 'stock movements'), @('d_acc', 'vouchers'), @('d_offer', 'quotations'), @('d_ttk', 'item orders'), @('d_shift', 'cashier shifts'))) { if ($V[$x[0]] -ne '1') { $left += $x[1] } }
+    if ($V['bal'] -ne 'zero') { $left += 'balances' }
+    if ($V['stock'] -ne 'zero') { $left += 'stock quantities' }
+    if ($left.Count -gt 0) { Warn ((T 'The new company will START WITH THIS from the old company:' 'ستبدأ الشركة الجديدة بهذه البيانات من الشركة القديمة:') + ' ' + ($left -join ', ')) }
+    if ($V['serial'] -ne 'restart') { Plan ('    ' + (T 'Its document numbers go on from the old company. For a new company "Start again from 1" is usual.' 'أرقام مستنداتها تكمل من الشركة القديمة. المعتاد لشركة جديدة: "تبدأ من 1".')) }
+} else {
+    $nowName = $yrName[$src]
+    Plan ('Company:  ' + $yrName[$src] + '   ' + $oldYear + '  ->  ' + $year + '  |  الشركة')
+}
 Plan (T ('Backup:  ' + $src + '  ->  ' + $bak) 'نسخة احتياطية')
 # how big the new year will be: everything except the tables that are emptied
 $est = [long]0
@@ -457,24 +720,23 @@ if ($yCopy) { Plan (T ('The old copy of the list of years inside ' + $new + ' ge
 # dates that belong to the data are NOT changed - said, so nothing is a surprise later
 Plan (T 'Not changed (they belong to the data): item offers and price promotions with their own dates, item expiry dates, the e-invoice start date (companys), creation / last-login stamps.' 'لا يتغير (تخص البيانات): عروض الأصناف والأسعار بتواريخها، تواريخ انتهاء الأصناف، تاريخ بدء الفوترة الإلكترونية، تواريخ الإنشاء وآخر دخول.')
 # ---- server and server_links: every row as it is now and as it will be
-$lnk = @(Get-Links $src $year)
+$lnk = @(Get-Links $src $year $srcComp $comp)
 if ($lnk.Count -gt 0) {
-    if ($V['links'] -eq 'asis') {
-        Plan (T 'Server and server links (server, server_links):  left as they are' 'السيرفر وروابط السيرفرات (server, server_links): تبقى كما هي')
-        foreach ($x in $lnk) { Plan ((Link-Name $x) + $x.o) }
-    } else {
-        Plan (T 'Server and server links of the new year (server, server_links) - only the YEAR in db changes, the company number stays:' 'السيرفر وروابط السيرفرات في السنة الجديدة (server, server_links) - تتغير السنة فقط في db ويبقى رقم الشركة:')
-        $two = @{}; $odd = 0
-        foreach ($x in $lnk) {
-            if (-not $x.n) { $odd++; Plan ((Link-Name $x) + $x.o + '   (' + (T 'not a year database - stays' 'ليست قاعدة سنة - تبقى') + ')'); continue }
-            if ($x.o -ceq $x.n) { Plan ((Link-Name $x) + $x.o + '   (' + (T 'already right' 'صحيحة') + ')') } else { Plan ((Link-Name $x) + $x.o + '  ->  ' + $x.n) }
-            $k = ($x.t + '|' + $x.s + '|' + $x.n).ToLower()
-            if (-not $two.ContainsKey($k)) { $two[$k] = @() }
-            $two[$k] += $x.o
-        }
-        # two links to different years of one server would become the same link
-        foreach ($k in @($two.Keys)) { $o = @($two[$k] | Sort-Object -Unique); if ($o.Count -gt 1) { Warn ((T 'These links become the same database - check them after opening:' 'هذه الروابط ستصبح لنفس القاعدة - راجعها بعد الفتح:') + ' ' + $k.Split('|')[0] + ' ' + $k.Split('|')[1] + ':  ' + ($o -join ', ')) } }
-        if ($odd -lt $lnk.Count) { Plan ('    ' + (T ('The year ' + $year + ' must be opened on those servers too, or the link will not find its database.') ('يجب فتح سنة ' + $year + ' على تلك السيرفرات أيضاً وإلا فلن يجد الرابط قاعدته.'))) }
+    if ($newCo) { Plan (T ('Server and server links (server, server_links) - the YEAR in db changes, and company ' + $srcComp + ' becomes ' + $comp + ':') ('السيرفر وروابط السيرفرات (server, server_links) - تتغير السنة في db، ورقم الشركة ' + $srcComp + ' يصبح ' + $comp + ':')) }
+    else { Plan (T 'Server and server links of the new year (server, server_links) - only the YEAR in db changes, the company number stays:' 'السيرفر وروابط السيرفرات في السنة الجديدة (server, server_links) - تتغير السنة فقط في db ويبقى رقم الشركة:') }
+    $two = @{}; $odd = 0
+    foreach ($x in $lnk) {
+        if (-not $x.n) { $odd++; Plan ((Link-Name $x) + $x.o + '   (' + (T 'not a year database - stays' 'ليست قاعدة سنة - تبقى') + ')'); continue }
+        if ($x.o -ceq $x.n) { Plan ((Link-Name $x) + $x.o + '   (' + (T 'already right' 'صحيحة') + ')') } else { Plan ((Link-Name $x) + $x.o + '  ->  ' + $x.n) }
+        $k = ($x.t + '|' + $x.s + '|' + $x.n).ToLower()
+        if (-not $two.ContainsKey($k)) { $two[$k] = @() }
+        $two[$k] += $x.o
+    }
+    # two links to different years of one server would become the same link
+    foreach ($k in @($two.Keys)) { $o = @($two[$k] | Sort-Object -Unique); if ($o.Count -gt 1) { Warn ((T 'These links become the same database - check them after opening:' 'هذه الروابط ستصبح لنفس القاعدة - راجعها بعد الفتح:') + ' ' + $k.Split('|')[0] + ' ' + $k.Split('|')[1] + ':  ' + ($o -join ', ')) } }
+    if ($odd -lt $lnk.Count) {
+        if ($newCo) { Plan ('    ' + (T ('Company ' + $comp + ' with the year ' + $year + ' must be opened on those servers too, or the link will not find its database.') ('يجب فتح الشركة ' + $comp + ' وسنة ' + $year + ' على تلك السيرفرات أيضاً وإلا فلن يجد الرابط قاعدته.'))) }
+        else { Plan ('    ' + (T ('The year ' + $year + ' must be opened on those servers too, or the link will not find its database.') ('يجب فتح سنة ' + $year + ' على تلك السيرفرات أيضاً وإلا فلن يجد الرابط قاعدته.'))) }
     }
 }
 if ($V['bal'] -eq 'zero') { Plan (T 'Accounts, customers, suppliers:  all balances start from ZERO' 'الحسابات والعملاء والموردون: كل الأرصدة تبدأ من الصفر') }
@@ -566,6 +828,7 @@ function Empty-AtOnce([string]$t, [string]$db) {
 # ------------------------------------------------------------------------ RUN
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $bf = $bak + '\' + $src + '_before-' + $year + '_' + $stamp + '.bak'
+if ($newCo) { $bf = $bak + '\' + $src + '_for-' + $new + '_' + $stamp + '.bak' }
 Step ((T 'Backing up' 'أخذ نسخة احتياطية') + ':  ' + $src)
 if ($Local) {
     if (-not (Test-Path -LiteralPath $bak)) { [void](New-Item -ItemType Directory -Path $bak -Force) }
@@ -727,18 +990,27 @@ try {
         }
     }
 
-    if ($V['links'] -ne 'asis') {
-        $all = @(Get-Links $new $year)
-        $lk = @($all | Where-Object { $_.n -and ($_.o -cne $_.n) })
-        if ($lk.Count -gt 0) {
-            Step (T 'Server and server links: the year in db' 'السيرفر وروابط السيرفرات: السنة في db')
-            foreach ($t in @($lk | ForEach-Object { $_.t } | Sort-Object -Unique)) {
-                [void](Sql ('UPDATE dbo.' + $t + ' SET db = ' + (Link-New $year) + ' WHERE ' + $lnkIs + ' AND RIGHT(RTRIM(db), 4) <> ' + (N $year)) $new)
-            }
-            $now = @(Get-Links $new $year)
-            if (@($now | Where-Object { $_.n -and ($_.o -cne $_.n) }).Count -gt 0) { Stop-Bad 'server / server_links' }
-            if ((Link-Heads $all) -cne (Link-Heads $now)) { Stop-Bad (T 'Safety check: something other than the year would change in server / server_links.' 'فحص الأمان: سيتغير شيء غير السنة في server / server_links.') }
-            foreach ($x in $lk) { Info ((Link-Name $x) + $x.o + '  ->  ' + $x.n) }
+    # ---- the links to other servers
+    $all = @(Get-Links $new $year $srcComp $comp)
+    $lk = @($all | Where-Object { $_.n -and ($_.o -cne $_.n) })
+    if ($lk.Count -gt 0) {
+        Step (T 'Server and server links: db' 'السيرفر وروابط السيرفرات: db')
+        foreach ($t in @($lk | ForEach-Object { $_.t } | Sort-Object -Unique)) {
+            $x = Link-New $year $srcComp $comp
+            [void](Sql ('UPDATE dbo.' + $t + ' SET db = ' + $x + ' WHERE ' + $lnkIs + ' AND LTRIM(RTRIM(db)) COLLATE Latin1_General_BIN <> (' + $x + ') COLLATE Latin1_General_BIN') $new)
+        }
+        $now = @(Get-Links $new $year '' '')
+        if ((Link-Want $all $year $srcComp $comp) -cne (Link-Is $now)) { Stop-Bad (T 'Safety check: something other than the year would change in server / server_links.' 'فحص الأمان: سيتغير شيء غير السنة في server / server_links.') }
+        foreach ($x in $lk) { Info ((Link-Name $x) + $x.o + '  ->  ' + $x.n) }
+    }
+
+    # ---- a new company: its number in the branches, centers and accounts
+    if ($newCo) {
+        Step ((T 'The new company number inside the new database' 'رقم الشركة الجديد داخل القاعدة الجديدة') + ':  ' + $srcComp + '  ->  ' + $comp)
+        foreach ($x in $coCols) {
+            if (-not (SqlVal ("SELECT CASE WHEN OBJECT_ID(N'dbo." + $x[0] + "', N'U') IS NOT NULL THEN COL_LENGTH(N'dbo." + $x[0] + "', N'" + $x[1] + "') END") $new)) { continue }
+            $n = [int](Sql ('IF DB_NAME() <> ' + (N $new) + " RAISERROR('wrong database', 16, 1) ELSE UPDATE dbo." + $x[0] + ' SET ' + $x[1] + ' = ' + (N $comp) + ' WHERE LTRIM(RTRIM(' + $x[1] + ')) = ' + (N $srcComp)) $new)
+            if ($n -gt 0) { Info ('    ' + $x[0] + '.' + $x[1] + ':  ' + $n) }
         }
     }
 
@@ -754,6 +1026,37 @@ try {
     [void](Sql 'IF @@TRANCOUNT <> 1 RAISERROR(''transaction lost'', 16, 1) ELSE COMMIT TRANSACTION' $new)
     $inTran = $false
 
+    # ---- the new company and its year: both or none
+    [void](Sql 'SET XACT_ABORT ON; BEGIN TRANSACTION' $mst)
+    if ($newCo) {
+        Step ((T 'Adding the new company to' 'إضافة الشركة الجديدة إلى') + '  ' + $mst + '.companys')
+        $othQ = 'SELECT COUNT(*) AS n, CHECKSUM_AGG(BINARY_CHECKSUM(*)) AS s FROM dbo.companys WITH (UPDLOCK, HOLDLOCK) WHERE comp_id <> ' + (N $comp)
+        $o1 = @(SqlRows $othQ $mst)[0]
+        if ([int](SqlVal ('SELECT COUNT(*) FROM dbo.companys WHERE comp_id = ' + (N $comp)) $mst) -gt 0) { Stop-Bad ((T 'Somebody else added this company number in the meantime:' 'أضاف شخص آخر رقم الشركة هذا في هذه الأثناء:') + ' ' + $comp) }
+        $en = $co.n; if (($coLen['comp_ename'] -gt 0) -and ($en.Length -gt $coLen['comp_ename'])) { $en = $en.Substring(0, $coLen['comp_ename']) }
+        $cs = @{ comp_id = (N $comp); comp_name = (N $co.n); comp_ename = (N $en); tax_no = (N $co.x); other_id = (N $co.c); cmp_schem = "N'CRN'" }
+        foreach ($k in $coZero) { $cs[$k] = '0' }
+        $into = @(); $sel = @()
+        foreach ($r in (SqlRows "SELECT name, is_nullable AS nu, default_object_id AS df FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.companys') AND is_identity = 0 AND is_computed = 0 AND system_type_id <> 189 ORDER BY column_id" $mst)) {
+            $k = ([string]$r.name).ToLower()
+            if ($cs.ContainsKey($k)) { $e = $cs[$k] }
+            elseif (($coFresh -contains $k) -or $k.StartsWith('z_')) {
+                # left out = what a company added in TreeSoft starts with
+                if ([bool]$r.nu -or ([int]$r.df -ne 0)) { continue }
+                $e = "N''"
+            } else { $e = Q ([string]$r.name) }
+            $into += Q ([string]$r.name); $sel += $e
+        }
+        [void](Sql ('INSERT INTO dbo.companys (' + ($into -join ', ') + ') SELECT ' + ($sel -join ', ') + ' FROM dbo.companys WHERE comp_id = ' + (N $srcComp)) $mst)
+        # looked at again: the new row is right, every other company is exactly as before
+        $o2 = @(SqlRows $othQ $mst)[0]
+        if (([int]$o1.n -ne [int]$o2.n) -or ([string]$o1.s -ne [string]$o2.s)) { Stop-Bad (T 'Safety check: another company would change.' 'فحص الأمان: ستتغير شركة أخرى.') }
+        $w = 'comp_id = ' + (N $comp) + ' AND comp_name = ' + (N $co.n) + ' AND tax_no = ' + (N $co.x)
+        if ($coHas.ContainsKey('other_id')) { $w += ' AND other_id = ' + (N $co.c) }
+        foreach ($k in $coZero) { if ($coHas.ContainsKey($k)) { $w += ' AND ' + $k + ' = 0' } }
+        if ([int](SqlVal ('SELECT COUNT(*) FROM dbo.companys WHERE ' + $w) $mst) -ne 1) { Stop-Bad (T 'Safety check: the new company is not right.' 'فحص الأمان: بيانات الشركة الجديدة غير صحيحة.') }
+        Info ('    ' + $nowName + '   CRN ' + $co.c + '   VAT ' + $co.x)
+    }
     # ---- TreeSoft only offers the years listed in the master database
     Step ((T 'Adding the year to the list of' 'إضافة السنة إلى قائمة') + '  ' + $mst)
     $cols = @(SqlRows "SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.years') AND is_identity = 0 AND is_computed = 0 ORDER BY column_id" $mst | ForEach-Object { [string]$_.name })
@@ -765,16 +1068,28 @@ try {
     if ($row.Count -gt 0) {
         $srcYr = ([string]$row[0].yrcode).Trim()
         $sel = @($cols | ForEach-Object { if ($set.ContainsKey($_.ToLower())) { $set[$_.ToLower()] } elseif ($_ -eq 'calname') { 'REPLACE(calname, ' + (N $srcYr) + ', ' + (N $year) + ')' } else { Q $_ } })
-        [void](Sql ('INSERT INTO dbo.years (' + (($cols | ForEach-Object { Q $_ }) -join ', ') + ') SELECT ' + ($sel -join ', ') + ' FROM dbo.years WHERE comp_id = ' + (N $comp) + ' AND yrcode = ' + (N $srcYr)) $mst)
+        [void](Sql ('INSERT INTO dbo.years (' + (($cols | ForEach-Object { Q $_ }) -join ', ') + ') SELECT ' + ($sel -join ', ') + ' FROM dbo.years WHERE comp_id = ' + (N $srcComp) + ' AND yrcode = ' + (N $srcYr)) $mst)
     } else {
         $k = @($cols | Where-Object { $set.ContainsKey($_.ToLower()) })
         [void](Sql ('INSERT INTO dbo.years (' + (($k | ForEach-Object { Q $_ }) -join ', ') + ') VALUES (' + (($k | ForEach-Object { $set[$_.ToLower()] }) -join ', ') + ')') $mst)
     }
     if ([int](SqlVal ('SELECT COUNT(*) FROM dbo.years WHERE comp_id = ' + (N $comp) + ' AND yrcode = ' + (N $year)) $mst) -ne 1) { Stop-Bad 'years' }
+    [void](Sql 'IF @@TRANCOUNT <> 1 RAISERROR(''transaction lost'', 16, 1) ELSE COMMIT TRANSACTION' $mst)
     try {
         $yr = @(SqlRows ('SELECT calname, calstart, calend FROM dbo.years WHERE comp_id = ' + (N $comp) + ' AND yrcode = ' + (N $year)) $mst)[0]
         Info ('    ' + $comp + ' / ' + $year + '   ' + ([string]$yr.calname).Trim() + '   ' + ([string]$yr.calstart).Trim() + ' .. ' + ([string]$yr.calend).Trim())
     } catch { }
+
+    # ---- the year database's own old copy of the list of companies: the new one too
+    if ($newCo) {
+        try {
+            if (SqlVal "SELECT OBJECT_ID(N'dbo.companys', N'U')" $new) {
+                $cc = @(SqlRows ("SELECT c.name FROM sys.columns c WHERE c.object_id = OBJECT_ID(N'dbo.companys') AND c.is_identity = 0 AND c.is_computed = 0 AND c.system_type_id <> 189 AND c.name IN (SELECT m.name FROM " + (Q $mst) + ".sys.columns m WHERE m.object_id = OBJECT_ID(N'" + $mst.Replace("'", "''") + ".dbo.companys')) ORDER BY c.column_id") $new | ForEach-Object { Q ([string]$_.name) })
+                $w = ' WHERE comp_id = ' + (N $comp)
+                [void](Sql ('SET XACT_ABORT ON; BEGIN TRANSACTION; DELETE FROM dbo.companys' + $w + '; INSERT INTO dbo.companys (' + ($cc -join ', ') + ') SELECT ' + ($cc -join ', ') + ' FROM ' + (Q $mst) + '.dbo.companys' + $w + '; COMMIT TRANSACTION') $new)
+            }
+        } catch { Warn ((T 'The old copy of the list of companies inside the new database could not be updated (TreeSoft does not need it):' 'تعذر تحديث النسخة القديمة من قائمة الشركات داخل القاعدة الجديدة (لا يحتاجها تري سوفت):') + ' ' + $_.Exception.GetBaseException().Message) }
+    }
 
     # ---- the year database's own old copy of the list of years: the same line
     # (not needed by TreeSoft to open the year - a problem here is only reported)
@@ -792,7 +1107,8 @@ try {
     Close-Conn      # rolls back whatever was open
     try {
         [void](Sql ('ALTER DATABASE ' + (Q $new) + ' SET SINGLE_USER WITH ROLLBACK IMMEDIATE; ALTER DATABASE ' + (Q $new) + ' MODIFY NAME = ' + (Q $failed) + '; ALTER DATABASE ' + (Q $failed) + ' SET MULTI_USER;'))
-        Warn ((T 'The new year was NOT opened. The unfinished copy was renamed and can be deleted:' 'لم تُفتح السنة الجديدة. أعيدت تسمية النسخة غير المكتملة ويمكن حذفها:') + ' ' + $failed)
+        Warn ((T 'The new year was NOT opened. The unfinished copy was renamed and is not needed. You can try again now, it is not in the way:' 'لم تُفتح السنة الجديدة. أعيدت تسمية النسخة غير المكتملة ولا حاجة لها. يمكنك المحاولة مرة أخرى الآن فهي لا تمنع ذلك:') + ' ' + $failed)
+        Info ((T 'If you remove that copy with Delete in SQL Manager, its files stay on the disk - then delete these files too before the next try:' 'إذا أزلت هذه النسخة بزر الحذف في SQL Manager تبقى ملفاتها على القرص - احذف هذه الملفات أيضاً قبل المحاولة التالية:') + '  ' + ($made -join '   '))
     } catch { Warn ((T 'The new year was NOT finished. This unfinished copy remains:' 'لم تكتمل السنة الجديدة. بقيت هذه النسخة غير المكتملة:') + ' ' + $new) }
     if ($why -is [System.OperationCanceledException]) { throw $why }
     Stop-Bad ($why.Message + '   ' + (T 'The old year was not changed.' 'السنة القديمة لم تتغير.'))
@@ -892,6 +1208,7 @@ try {
     }
 } catch { }
 
-Good ((T 'Done. The new year is ready' 'تم. السنة الجديدة جاهزة') + ':  ' + $yrName[$src] + '  -  ' + $year + '   ' + $new)
+Good ((T 'Done. The new year is ready' 'تم. السنة الجديدة جاهزة') + ':  ' + $nowName + '  -  ' + $year + '   ' + $new)
+if ($newCo) { Info (T 'New company: open it in TreeSoft, correct its address, phone, logo and branch names, activate it, then link it with ZATCA.' 'شركة جديدة: افتحها في تري سوفت وصحح العنوان والهاتف والشعار وأسماء الفروع ثم فعّلها ثم اربطها مع هيئة الزكاة.') }
 Info (T 'Open TreeSoft, choose the new year and check a few balances. Do not run TreeSoft''s own "transfer balances" on top of this.' 'افتح تري سوفت واختر السنة الجديدة وراجع بعض الأرصدة. لا تشغل "نقل الأرصدة" من تري سوفت فوق ذلك.')
 #@EOF
