@@ -1,13 +1,14 @@
 #@ID: doc-numbers
 #@API: 1
 #@TITLE: Change document numbers (first number) | تغيير أرقام المستندات (أول رقم)
-#@NOTE: Sets the number the next invoice or document gets, for example 120000 - for all invoices at once, or by hand for each type in a table. It writes only the counters jv_01, jv_02 .. of the branches (branchs); no document is changed. A number that documents already have is refused. The old counters are saved in a file first. | يحدد الرقم الذي ستأخذه الفاتورة أو المستند التالي، مثلاً 120000 - لكل الفواتير مرة واحدة، أو يدوياً لكل نوع في جدول. يكتب فقط في عدادات الفروع jv_01 و jv_02 .. (branchs) ولا يتغير أي مستند. يُرفض أي رقم مستخدم في مستندات. تُحفظ العدادات القديمة في ملف أولاً.
+#@NOTE: Sets the number the next invoice or document gets, for example 120000 - for all invoices at once, or by hand for each type in a table. It writes only the counters jv_01, jv_02 .. of the branches (branchs) and, if ticked, makes those columns numeric(10,0) so big numbers fit; no document is changed. A number that documents already have is refused. The old counters are saved in a file first. | يحدد الرقم الذي ستأخذه الفاتورة أو المستند التالي، مثلاً 120000 - لكل الفواتير مرة واحدة، أو يدوياً لكل نوع في جدول. يكتب فقط في عدادات الفروع jv_01 و jv_02 .. (branchs)، وعند التحديد يجعل هذه الأعمدة numeric(10,0) لتتسع للأرقام الكبيرة، ولا يتغير أي مستند. يُرفض أي رقم مستخدم في مستندات. تُحفظ العدادات القديمة في ملف أولاً.
 #@BUTTON: Change the numbers | تغيير الأرقام
 #@FIELD: src | list | Company and year | الشركة والسنة | | refresh
 #@FIELD: br | list | Branch | الفرع | | refresh
 #@FIELD: first | text | First number for all of them, e.g. 120000 | أول رقم لها كلها، مثل 120000 | |
 #@FIELD: kinds | choice | For which documents | لأي مستندات | inv | | inv=All invoices: sales, purchases and their returns~كل الفواتير: المبيعات والمشتريات ومرتجعاتها ; sale=Only sales invoices and their returns~فواتير المبيعات ومرتجعاتها فقط ; all=All documents: also vouchers, stock and orders~كل المستندات: أيضاً السندات والمخزون والطلبيات
 #@FIELD: man | list | Or by hand, each type by itself | أو يدوياً، كل نوع لوحده | | refresh
+#@FIELD: cols | check | Make the number columns numeric(10,0), so big numbers fit  [branchs jv_01, jv_02 ..] | اجعل أعمدة الأرقام numeric(10,0) لتتسع للأرقام الكبيرة  [branchs jv_01, jv_02 ..] | 1 |
 #@END
 
 # =============================================================================
@@ -15,6 +16,10 @@
 #  document type NN in that branch, the next document gets jv_NN + 1. So "first
 #  number 120000" writes 119999. The names of the types are read from trtypes.
 #  Only these columns of the chosen branches change, all of them or none.
+#  With the tick (owner, 30 Dec 2026) every jv_NN column that is something else is made
+#  numeric(10,0), the design TreeSoft's own database has: in numeric(5,0) or smallint
+#  the number 120000 does not fit. The values in it, NULL / NOT NULL and the default
+#  stay. A column whose values would not fit is left alone.
 #  Before the change the old numbers are written to
 #     %ProgramData%\SQL Manager\doc-numbers\   as an UPDATE that puts them back.
 #  The invoices of the cashier program (pos_hdr) do not use these counters.
@@ -284,6 +289,20 @@ function Ask-Grid($a) {
         return [string]$o[$o.Count - 1]
     } finally { $ps.Dispose(); $rs.Close() }
 }
+# the design of the number columns
+function Read-Cols([string]$db) {
+    return @(SqlRows "SELECT c.name, TYPE_NAME(c.system_type_id) AS t, CAST(c.precision AS int) AS p, CAST(c.scale AS int) AS s, CAST(c.is_nullable AS int) AS nu, CAST(c.is_computed AS int) + CAST(c.is_identity AS int) AS sp, ISNULL(d.name, N'') AS dn, ISNULL(d.definition, N'') AS dd FROM sys.columns c LEFT JOIN sys.default_constraints d ON d.parent_object_id = c.object_id AND d.parent_column_id = c.column_id WHERE c.object_id = OBJECT_ID(N'dbo.branchs') AND c.name LIKE N'jv[_][0-9][0-9]' ORDER BY c.name" $db)
+}
+function Is-Num([string]$t) { return (@('numeric', 'decimal') -contains $t) }
+function Col-Type($c) { if (Is-Num $c.t) { return [string]$c.t + '(' + $c.p + ',' + $c.s + ')' }; return [string]$c.t }
+# (a database from SQL Server 2000 has the default as (0), a new one is stored as ((0)))
+function Bare($t) { return ([string]$t) -replace '[\s()]', '' }
+# the biggest number a column can hold
+function Col-Max($c) {
+    if (Is-Num $c.t) { $n = [int]$c.p - [int]$c.s; if ($n -ge 18) { return [long]::MaxValue }; return [long]([Math]::Pow(10, $n)) - 1 }
+    if ($c.t -eq 'tinyint') { return [long]255 }; if ($c.t -eq 'smallint') { return [long]32767 }; if ($c.t -eq 'int') { return [long]2147483647 }; if ($c.t -eq 'smallmoney') { return [long]214748 }; if ($c.t -eq 'real') { return [long]16777216 }
+    return [long]::MaxValue
+}
 function In-Kind([string]$t, [string]$kind, $y) { if ($kind -eq 'all') { return $true }; return ($kindTypes[$kind] -contains $t) }
 
 if ($Phase -eq 'Init') {
@@ -366,7 +385,20 @@ if ($raw -and (-not $first)) { Stop-Bad ((T ('Write the first number as a number
 if ([string]$V['man'] -eq $askHand) { Stop-Bad (T 'The table was not finished. Choose "WRITE the numbers in a table" again, or choose "No".' 'لم يكتمل الجدول. اختر "اكتب الأرقام في جدول" من جديد، أو اختر "لا".') }
 $man = Read-Man ([string]$V['man']) $src
 if ((([string]$V['man']) -match '=') -and ($man.Count -eq 0)) { Stop-Bad (T 'The numbers written by hand are for another year. Choose "No" or write them again.' 'الأرقام اليدوية لسنة أخرى. اختر "لا" أو اكتبها من جديد.') }
-if ((-not $first) -and ($man.Count -eq 0)) { Stop-Bad (T 'Write the first number, for example 120000 - or choose "WRITE the numbers in a table".' 'اكتب أول رقم، مثلاً 120000 - أو اختر "اكتب الأرقام في جدول".') }
+# ---- the design of the columns
+$fix = @(); $left = 0
+$colOf = @{}
+foreach ($c in (Read-Cols $src)) {
+    $colOf[([string]$c.name).Substring(3)] = $c
+    if (([string]$V['cols'] -ne '1') -or ((Is-Num $c.t) -and ($c.p -eq 10) -and ($c.s -eq 0))) { continue }
+    $x = Q ([string]$c.name)
+    if (([int]$c.sp -ne 0) -or (@('numeric', 'decimal', 'int', 'bigint', 'smallint', 'tinyint', 'float', 'real', 'money', 'smallmoney') -notcontains [string]$c.t)) { Warn ([string]$c.name + '  ' + (Col-Type $c) + ':  ' + (T 'this column cannot be made numeric(10,0), it stays as it is' 'لا يمكن جعل هذا العمود numeric(10,0)، يبقى كما هو')); $left++; continue }
+    if ([long](SqlVal ('SELECT COUNT(*) FROM dbo.branchs WHERE ABS(CAST(' + $x + ' AS float)) >= 9999999999.5 OR CAST(' + $x + ' AS float) <> FLOOR(CAST(' + $x + ' AS float))') $src) -gt 0) { Warn ([string]$c.name + '  ' + (Col-Type $c) + ':  ' + (T 'has a value that does not fit in numeric(10,0), it stays as it is' 'فيه قيمة لا تناسب numeric(10,0)، يبقى كما هو')); $left++; continue }
+    $fix += $c
+}
+$fixT = @($fix | ForEach-Object { ([string]$_.name).Substring(3) })
+if ((-not $first) -and ($man.Count -eq 0) -and ($fix.Count -eq 0) -and ([string]$V['cols'] -eq '1') -and ($left -eq 0)) { Info (T 'The number columns are numeric(10,0) already.' 'أعمدة الأرقام هي numeric(10,0) أصلاً.') }
+if ((-not $first) -and ($man.Count -eq 0) -and ($fix.Count -eq 0)) { Stop-Bad (T 'Write the first number, for example 120000 - or choose "WRITE the numbers in a table".' 'اكتب أول رقم، مثلاً 120000 - أو اختر "اكتب الأرقام في جدول".') }
 
 $used = Read-Used $src
 $want = New-Object System.Collections.Specialized.OrderedDictionary      # 'branch|type' -> first number
@@ -387,9 +419,20 @@ foreach ($k in $man.Keys) { if (-not $want.Contains($k)) { Stop-Bad ((T 'This br
 if ($past.Count -gt 0) { Warn ((T ('NOT changed - these already have documents with ' + $first + ' or higher:') 'لن تتغير - لها مستندات بهذا الرقم أو أعلى:') + ' ' + ($past -join ',  ')) }
 if ($kept.Count -gt 0) { Warn ((T ('These keep the number written by hand, not ' + $first + ' (choose "No" in the by-hand list to use one number for all):') ('هذه تبقى على الرقم اليدوي وليس ' + $first + ' (اختر "لا" في قائمة اليدوي لاستخدام رقم واحد للكل):')) + ' ' + ($kept -join ',  ')) }
 $todo = @($want.Keys | Where-Object { $y.last[$_] -ne ($want[$_] - 1) })
-if ($todo.Count -eq 0) { Stop-Bad (T 'Nothing to change: the numbers are already like this, or documents have higher ones.' 'لا يوجد ما يتغير: الأرقام كذلك أصلاً، أو توجد مستندات بأرقام أعلى.') }
+if (($todo.Count -eq 0) -and ($fix.Count -eq 0)) { Stop-Bad (T 'Nothing to change: the numbers are already like this, or documents have higher ones.' 'لا يوجد ما يتغير: الأرقام كذلك أصلاً، أو توجد مستندات بأرقام أعلى.') }
 
 Plan ((T 'Company and year:' 'الشركة والسنة:') + '  ' + $yrName[$src] + '   ' + $src)
+# a number that does not fit in its column would only fail later
+$small = @($todo | Where-Object { $t = $_.Split('|')[1]; ($fixT -notcontains $t) -and ($want[$_] -gt (Col-Max $colOf[$t])) })
+if ($small.Count -gt 0) {
+    if ([string]$V['cols'] -eq '1') { $m = T 'The number is too big for these columns, and their design cannot be changed (see above). Write a smaller number for them:' 'الرقم أكبر من سعة هذه الأعمدة، ولا يمكن تغيير تصميمها (انظر أعلاه). اكتب لها رقماً أصغر:' }
+    else { $m = T 'The number is too big for these columns. Tick "Make the number columns numeric(10,0)":' 'الرقم أكبر من سعة هذه الأعمدة. حدد "اجعل أعمدة الأرقام numeric(10,0)":' }
+    Stop-Bad ($m + ' ' + (@($small | ForEach-Object { $t = $_.Split('|')[1]; 'jv_' + $t + ' ' + (Col-Type $colOf[$t]) } | Select-Object -Unique) -join ',  '))
+}
+if ($fix.Count -gt 0) {
+    Plan (T 'Design of the number columns [branchs], for all branches:' 'تصميم أعمدة الأرقام [branchs]، لكل الفروع:')
+    foreach ($c in $fix) { Plan ('    ' + $c.name + '   ' + (Col-Type $c) + '  ->  numeric(10,0)') }
+} elseif (([string]$V['cols'] -eq '1') -and ($left -eq 0)) { Info (T 'The number columns are numeric(10,0) already.' 'أعمدة الأرقام هي numeric(10,0) أصلاً.') }
 $back = @()      # going back: only a hint, never refused when no document has the number
 foreach ($b in $only) {
     $l = @($todo | Where-Object { $_.Split('|')[0] -eq $b })
@@ -421,20 +464,39 @@ foreach ($b in $only) {
 }
 $dir = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'SQL Manager\doc-numbers'
 if (-not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) }
+if ($fix.Count -gt 0) {
+    foreach ($c in $fix) { $undo += ('-- the design before:  ' + $c.name + '  ' + (Col-Type $c)) }
+    # every number of every branch, only to look at
+    foreach ($b in $y.brs) { $undo += ('-- all numbers before, branch ' + $b + ':  ' + (@($y.all | ForEach-Object { 'jv_' + $_ + ' = ' + $y.last[$b + '|' + $_] }) -join ', ')) }
+}
 $uf = Join-Path $dir ($src + '_' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.sql')
 [System.IO.File]::WriteAllText($uf, ('-- the document numbers of ' + $src + ' before the change. Run it only if no new document was saved since.' + "`r`nUSE " + (Q $src) + ";`r`n" + ($undo -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($true)))
 Info ('    ' + $uf)
 Stop-IfAsked
 
-Step (T 'Writing the new numbers' 'كتابة الأرقام الجديدة')
+if ($todo.Count -gt 0) { Step (T 'Writing the new numbers' 'كتابة الأرقام الجديدة') } else { Step (T 'Changing the design of the columns' 'تغيير تصميم الأعمدة') }
 try {
     [void](Sql 'SET XACT_ABORT ON; SET LOCK_TIMEOUT 20000; BEGIN TRANSACTION' $src)
     [void](SqlRows 'SELECT br_no FROM dbo.branchs WITH (TABLOCKX, HOLDLOCK)' $src)
     # somebody may have saved a document since the question: then nothing is written
     $base = Read-Last $src $y.all
     foreach ($k in $todo) { if ($base.last[$k] -ne $y.last[$k]) { Stop-Bad ((T 'Somebody saved a document in the meantime, so nothing was changed. Start again:' 'قام شخص بحفظ مستند في هذه الأثناء، لذلك لم يتغير شيء. ابدأ من جديد:') + ' ' + $k.Replace('|', '/')) } }
+    # the columns first, then the numbers (all of it in the same transaction)
+    $live = 'IF @@TRANCOUNT <> 1 OR DB_NAME() <> ' + (N $src) + " RAISERROR('transaction lost', 16, 1) ELSE "
+    foreach ($c in $fix) {
+        $x = Q ([string]$c.name); $nu = ' NULL'; if ([int]$c.nu -eq 0) { $nu = ' NOT NULL' }
+        # (a default stands in the way only when the kind of the type changes)
+        $df = ([string]$c.dn -ne '') -and (-not ([string]$c.t -eq 'numeric'))
+        if ($df) { [void](Sql ($live + 'ALTER TABLE dbo.branchs DROP CONSTRAINT ' + (Q ([string]$c.dn))) $src) }
+        [void](Sql ($live + 'ALTER TABLE dbo.branchs ALTER COLUMN ' + $x + ' numeric(10,0)' + $nu) $src)
+        if ($df) { [void](Sql ($live + 'ALTER TABLE dbo.branchs ADD CONSTRAINT ' + (Q ([string]$c.dn)) + ' DEFAULT ' + $c.dd + ' FOR ' + $x) $src) }
+    }
+    if ($fix.Count -gt 0) {
+        $after = @{}; foreach ($c in (Read-Cols $src)) { $after[[string]$c.name] = $c }
+        foreach ($c in $fix) { $a = $after[[string]$c.name]; if (((Col-Type $a) -ne 'numeric(10,0)') -or ($a.nu -ne $c.nu) -or ([string]$a.dn -ne [string]$c.dn) -or ((Bare $a.dd) -ne (Bare $c.dd))) { Stop-Bad ((T 'Safety check: a column is not as planned, nothing was changed:' 'فحص الأمان: عمود ليس كما هو مخطط، لم يتغير شيء:') + ' ' + $c.name) } }
+    }
     # (each line writes only while the transaction is still there)
-    foreach ($b in $only) { if ($sets.ContainsKey($b)) { [void](Sql ('IF @@TRANCOUNT <> 1 OR DB_NAME() <> ' + (N $src) + " RAISERROR('transaction lost', 16, 1) ELSE UPDATE dbo.branchs SET " + $sets[$b] + ' WHERE br_no = ' + (N $y.raw[$b])) $src) } }
+    foreach ($b in $only) { if ($sets.ContainsKey($b)) { [void](Sql ($live + 'UPDATE dbo.branchs SET ' + $sets[$b] + ' WHERE br_no = ' + (N $y.raw[$b])) $src) } }
     $now = Read-Last $src $y.all
     foreach ($k in @($base.last.Keys)) {
         $e = $base.last[$k]; if ($todo -contains $k) { $e = $want[$k] - 1 }
@@ -444,9 +506,12 @@ try {
 } catch {
     $e = $_.Exception.GetBaseException()
     if (($e -is [System.Data.SqlClient.SqlException]) -and ($e.Number -eq 1222)) { Stop-Bad (T 'Another program is using the branch table right now, so nothing was changed. Close TreeSoft on the other computers and start again.' 'برنامج آخر يستخدم جدول الفروع الآن، لذلك لم يتغير شيء. أغلق تري سوفت على الأجهزة الأخرى وابدأ من جديد.') }
+    if (($e -is [System.Data.SqlClient.SqlException]) -and (@(5074, 4922, 4928) -contains $e.Number)) { Stop-Bad ((T 'Something in this database is built on that column, so its design cannot be changed. Nothing was changed. Remove the tick to change only the numbers.' 'يوجد شيء في قاعدة البيانات مبني على هذا العمود فلا يمكن تغيير تصميمه. لم يتغير شيء. أزل التحديد لتغيير الأرقام فقط.') + '   ' + $e.Message) }
     throw
 }
+foreach ($c in $fix) { Info ('    ' + $c.name + '   ' + (Col-Type $c) + '  ->  numeric(10,0)') }
 foreach ($k in $todo) { $bt = $k.Split('|'); Info ('    ' + $bt[0] + ' / ' + $bt[1] + '  ' + $y.tn[$bt[1]] + $mark + ':   ' + ($y.last[$k] + 1) + '  ->  ' + $want[$k]) }
+if ($todo.Count -eq 0) { Good ((T 'Done. The number columns are numeric(10,0) now; no number was changed' 'تم. أعمدة الأرقام أصبحت numeric(10,0)، ولم يتغير أي رقم') + '   (' + $fix.Count + ')'); return }
 Good ((T 'Done. The next documents get these numbers' 'تم. المستندات التالية تأخذ هذه الأرقام') + '   (' + $todo.Count + ')')
 Info (T 'If TreeSoft is open, close it and open it again, then make one invoice and look at its number.' 'إذا كان تري سوفت مفتوحاً فأغلقه وافتحه من جديد، ثم أنشئ فاتورة واحدة وانظر إلى رقمها.')
 #@EOF
