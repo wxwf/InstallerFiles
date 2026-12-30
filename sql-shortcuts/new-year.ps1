@@ -10,6 +10,7 @@
 #@FIELD: stock | choice | Stock quantities | كميات المخزون | zero | | zero=Start from zero~البدء من الصفر ; carry=Quantity on hand becomes the opening quantity~الكمية الحالية تصبح افتتاحية ; asis=Leave as they are~تركها كما هي
 #@FIELD: serial | choice | Document numbers | أرقام المستندات | asis | | asis=Leave as they are (each branch keeps its numbers)~تركها كما هي (كل فرع يحتفظ بأرقامه) ; restart=Start again from 1~تبدأ من 1 ; continue=Continue after the old year~تكمل بعد السنة القديمة
 #@FIELD: fixnum | text | Fixed first numbers (optional)  e.g. 05=1001, 02/04=50001 | أرقام بداية ثابتة (اختياري)  مثل 05=1001 و 02/04=50001 | |
+#@FIELD: links | choice | Server and server links (year in db) | السيرفر وروابط السيرفرات (السنة في db) | year | | year=Change only the year to the new year~تغيير السنة فقط إلى السنة الجديدة ; asis=Leave as they are~تركها كما هي
 #@GROUP: Delete these from the NEW year (the old year keeps everything) | يُحذف من السنة الجديدة (وتبقى كاملة في القديمة)
 #@FIELD: d_sales | check | Sales invoices and returns  [sales_hdr, sales_dtl, d_sales_hdr, d_sales_dtl] | فواتير ومرتجعات المبيعات | 1 |
 #@FIELD: d_purch | check | Purchase invoices and returns  [pu_hdr, pu_dtl, d_pu_hdr, d_pu_dtl] | فواتير ومرتجعات المشتريات | 1 |
@@ -237,6 +238,38 @@ function Get-TaxMoves([string]$db, [DateTime]$s, [DateTime]$e) {
     if ($older.Count -gt 0) { if ($res.Note) { $res.Note += '   ' }; $res.Note += (T 'Older VAT periods stay as they are:' 'فترات ضريبة أقدم تبقى كما هي:') + ' ' + ($older -join ', ') }
     return $res
 }
+# =============================================================================
+#  SERVER AND SERVER LINKS (Dec 2026, owner): the tables server and server_links
+#  name the database of another server in their column db (db01y2026). In the NEW
+#  database only the four digits of the YEAR become the new year; the company
+#  number, the server, the login and every other column stay as they are.
+#  A db that is not written like a year (db + number + y + 4 digits) is left.
+#  The passwords in these tables are never read or shown.
+# =============================================================================
+$lnkIs = '(' + (@(@('[0-9]', '[0-9][0-9]', '[0-9][0-9][0-9]') | ForEach-Object { "LTRIM(RTRIM(db)) COLLATE Latin1_General_BIN LIKE N'[dD][bB]" + $_ + "[yY][0-9][0-9][0-9][0-9]'" }) -join ' OR ') + ')'
+# (STUFF gives NULL, never an error, for a text that is too short)
+function Link-New([string]$y) { return 'STUFF(LTRIM(RTRIM(db)), LEN(LTRIM(RTRIM(db))) - 3, 4, ' + (N $y) + ')' }
+# one entry per row: @{ t = table; id; s = server; o = db now; n = db then ('' = not a year) }
+function Get-Links([string]$db, [string]$y) {
+    $l = @()
+    foreach ($t in @('server', 'server_links')) {
+        if (-not (SqlVal ("SELECT CASE WHEN OBJECT_ID(N'dbo." + $t + "', N'U') IS NOT NULL THEN COL_LENGTH(N'dbo." + $t + "', N'db') END") $db)) { continue }
+        $id = "N''"; $sv = "N''"
+        if ($t -eq 'server') { if (SqlVal "SELECT COL_LENGTH(N'dbo.server', N'server')" $db) { $sv = '[server]' } }
+        else {
+            if (SqlVal "SELECT COL_LENGTH(N'dbo.server_links', N'server_id')" $db) { $id = '[server_id]' }
+            if (SqlVal "SELECT COL_LENGTH(N'dbo.server_links', N'server_name')" $db) { $sv = '[server_name]' }
+        }
+        foreach ($r in @(SqlRows ('SELECT ' + $id + ' AS i, ' + $sv + " AS s, ISNULL(db, N'') AS o, CASE WHEN " + $lnkIs + ' THEN ' + (Link-New $y) + " ELSE N'' END AS n FROM dbo." + $t + ' ORDER BY 1, 2, 3') $db)) {
+            $l += @{ t = $t; id = ([string]$r.i).Trim(); s = ([string]$r.s).Trim(); o = ([string]$r.o).Trim(); n = ([string]$r.n).Trim() }
+        }
+    }
+    return $l
+}
+# everything in db before the four digits of the year (db + company number + y), of
+# every row: it must be the same before and after, or nothing is saved
+function Link-Heads($l) { return (@($l | ForEach-Object { $h = $_.o; if ($_.n) { $h = $h.Substring(0, $h.Length - 4) }; $_.t + '|' + $_.id + '|' + $_.s + '|' + $h } | Sort-Object -CaseSensitive) -join "`n") }
+function Link-Name($x) { return '    ' + $x.t + '   ' + ($x.id + ' ' + $x.s).Trim() + [string][char]0x200E + ':  ' }
 function Show8([string]$t) { $t = $t.Trim(); if ($t.Length -eq 8) { return $t.Insert(6, '-').Insert(4, '-') }; return $t }
 # dates that belong to the data and are NOT changed - said in the plan, so
 # nothing is a surprise later
@@ -464,6 +497,27 @@ if ($tax.Note) { Plan ('    ' + $tax.Note) }
 $yCopy = [bool](SqlVal "SELECT OBJECT_ID(N'dbo.years', N'U')" $src)
 if ($yCopy) { Plan (T ('The old copy of the list of years inside ' + $new + ' gets the same new line.') ('النسخة القديمة من قائمة السنوات داخل القاعدة الجديدة تأخذ نفس السطر.')) }
 Show-KeptDates $src $from
+# ---- server and server_links: every row as it is now and as it will be
+$lnk = @(Get-Links $src $year)
+if ($lnk.Count -gt 0) {
+    if ($V['links'] -eq 'asis') {
+        Plan (T 'Server and server links (server, server_links):  left as they are' 'السيرفر وروابط السيرفرات (server, server_links): تبقى كما هي')
+        foreach ($x in $lnk) { Plan ((Link-Name $x) + $x.o) }
+    } else {
+        Plan (T 'Server and server links of the new year (server, server_links) - only the YEAR in db changes, the company number stays:' 'السيرفر وروابط السيرفرات في السنة الجديدة (server, server_links) - تتغير السنة فقط في db ويبقى رقم الشركة:')
+        $two = @{}; $odd = 0
+        foreach ($x in $lnk) {
+            if (-not $x.n) { $odd++; Plan ((Link-Name $x) + $x.o + '   (' + (T 'not a year database - stays' 'ليست قاعدة سنة - تبقى') + ')'); continue }
+            if ($x.o -ceq $x.n) { Plan ((Link-Name $x) + $x.o + '   (' + (T 'already right' 'صحيحة') + ')') } else { Plan ((Link-Name $x) + $x.o + '  ->  ' + $x.n) }
+            $k = ($x.t + '|' + $x.s + '|' + $x.n).ToLower()
+            if (-not $two.ContainsKey($k)) { $two[$k] = @() }
+            $two[$k] += $x.o
+        }
+        # two links to different years of one server would become the same link
+        foreach ($k in @($two.Keys)) { $o = @($two[$k] | Sort-Object -Unique); if ($o.Count -gt 1) { Warn ((T 'These links become the same database - check them after opening:' 'هذه الروابط ستصبح لنفس القاعدة - راجعها بعد الفتح:') + ' ' + $k.Split('|')[0] + ' ' + $k.Split('|')[1] + ':  ' + ($o -join ', ')) } }
+        if ($odd -lt $lnk.Count) { Plan ('    ' + (T ('The year ' + $year + ' must be opened on those servers too, or the link will not find its database.') ('يجب فتح سنة ' + $year + ' على تلك السيرفرات أيضاً وإلا فلن يجد الرابط قاعدته.'))) }
+    }
+}
 if ($V['bal'] -eq 'zero') { Plan (T 'Accounts, customers, suppliers:  all balances start from ZERO' 'الحسابات والعملاء والموردون: كل الأرصدة تبدأ من الصفر') }
 elseif ($V['bal'] -eq 'carry') { Plan (T 'Accounts, customers, suppliers:  the closing balance becomes the opening balance' 'الحسابات والعملاء والموردون: الرصيد الختامي يصبح افتتاحياً') }
 else { Plan (T 'Accounts, customers, suppliers:  balances left as they are' 'الحسابات والعملاء والموردون: تبقى الأرصدة كما هي') }
@@ -642,6 +696,21 @@ try {
             [void](Sql ('UPDATE dbo.taxperiods SET prd_start = ' + (N $x.na) + ', prd_end = ' + (N $x.nz) + $w) $new)
             if ([int](SqlVal ('SELECT COUNT(*) FROM dbo.taxperiods' + $w + ' AND prd_start = ' + (N $x.na) + ' AND prd_end = ' + (N $x.nz)) $new) -ne 1) { Stop-Bad ('taxperiods ' + $x.n) }
             Info ('    ' + $x.n + ' ' + $x.nm + ':  ' + (Show8 $x.na) + ' .. ' + (Show8 $x.nz))
+        }
+    }
+
+    if ($V['links'] -ne 'asis') {
+        $all = @(Get-Links $new $year)
+        $lk = @($all | Where-Object { $_.n -and ($_.o -cne $_.n) })
+        if ($lk.Count -gt 0) {
+            Step (T 'Server and server links: the year in db' 'السيرفر وروابط السيرفرات: السنة في db')
+            foreach ($t in @($lk | ForEach-Object { $_.t } | Sort-Object -Unique)) {
+                [void](Sql ('UPDATE dbo.' + $t + ' SET db = ' + (Link-New $year) + ' WHERE ' + $lnkIs + ' AND RIGHT(RTRIM(db), 4) <> ' + (N $year)) $new)
+            }
+            $now = @(Get-Links $new $year)
+            if (@($now | Where-Object { $_.n -and ($_.o -cne $_.n) }).Count -gt 0) { Stop-Bad 'server / server_links' }
+            if ((Link-Heads $all) -cne (Link-Heads $now)) { Stop-Bad (T 'Safety check: something other than the year would change in server / server_links.' 'فحص الأمان: سيتغير شيء غير السنة في server / server_links.') }
+            foreach ($x in $lk) { Info ((Link-Name $x) + $x.o + '  ->  ' + $x.n) }
         }
     }
 
