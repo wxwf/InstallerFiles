@@ -287,13 +287,16 @@ function Link-Name($x) { return '    ' + $x.t + '   ' + ($x.id + ' ' + $x.s).Tri
 #  of the old company. The old row is never changed, and a number that is used
 #  anywhere is refused. In the new row:
 #    * name, CRN and tax ID are the ones that were pasted;
-#    * is_einv_p2 and is_production (beside einv_p2_date) and the automatic sending
-#      are 0, and the ZATCA certificate, keys and activation codes ($coFresh) are NOT
-#      copied: its invoices must never go out in the name of the old company;
-#    * everything else (settings, address, phone, logo) is copied.
+#    * is_einv_p2 and is_production (beside einv_p2_date) and the automatic sending are
+#      0: its invoices must not go out in the name of the old company;
+#    * EVERYTHING ELSE is copied (owner, 30 Dec 2026: "copy everything in company"),
+#      also the activation: TreeSoft decrypts comp_guid, guid_* and min_* at every login,
+#      and an EMPTY one = "CryptographicException: Bad Data", the company cannot be opened.
+#      One that is empty in the old row too gets the value TreeSoft's own update script
+#      (dbm3.txt) gives it ($coStart).
 # =============================================================================
-$coFresh = @('comp_guid', 'guid_day', 'guid_dt', 'min_start', 'min_lastlgin', 'min_givdays', 'min_mref', 'ts_custno', 'z_cert_pem', 'z_key_pem', 'z_secret_txt', 'z_csr_csr', 'whatsapp_tokn', 'whatsphon', 'ai_key', 'ai_token', 'ai_agree')
-$coZero = @('is_einv_p2', 'is_production', 'einv_p2_sync_actv', 'whatsapp_actv', 'ai_actv')
+$coZero = @('is_einv_p2', 'is_production', 'einv_p2_sync_actv')
+$coStart = @{ comp_guid = 'rlUnpygPz9k='; guid_day = 'jl49a1j6/40='; guid_dt = 'bweLrQi4sWAGTuCM4mc15A=='; min_start = 'agXAzeHE4JQGTuCM4mc15A=='; min_lastlgin = 'VaPcpvZb4RcGTuCM4mc15A==' }
 # where a year database keeps the number of its company
 $coCols = @(@('branchs', 'company'), @('slcenters', 'dp_comp'), @('pucenters', 'dp_comp'), @('accbak', 'a_comp'), @('whbins00', 'company'))
 $coSame = T 'The same company - nothing to write' 'نفس الشركة - لا حاجة للكتابة'
@@ -679,8 +682,9 @@ if ($newCo) {
     $coHas = @{}
     foreach ($r in (SqlRows "SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.companys')" $mst)) { $coHas[([string]$r.name).ToLower()] = 1 }
     Plan ('    ' + (T 'E-invoice of the new company (is_einv_p2, is_production) = 0 until you link it' 'الربط مع الزكاة للشركة الجديدة (is_einv_p2, is_production) = 0 حتى تربطها'))
-    Plan ('    ' + (T 'NOT copied: ZATCA certificate and keys, activation codes, WhatsApp and AI keys' 'لا يُنسخ: شهادة ومفاتيح الزكاة ورموز التفعيل ومفاتيح واتساب والذكاء الاصطناعي'))
-    Plan ('    ' + (T 'COPIED - change them in TreeSoft afterwards: address, phone, logo, branch names' 'يُنسخ - غيّره بعد ذلك من تري سوفت: العنوان والهاتف والشعار وأسماء الفروع'))
+    Plan ('    ' + (T 'Everything else in the row is copied, also the activation' 'كل ما عدا ذلك في السطر يُنسخ، حتى التفعيل'))
+    Plan ('    ' + (T 'Change these in TreeSoft afterwards: address, phone, logo, branch names' 'غيّر هذه بعد ذلك من تري سوفت: العنوان والهاتف والشعار وأسماء الفروع'))
+    Plan ('    ' + (T 'The ZATCA certificate in it is still the one of the OLD company: link the new company before you turn the sending on' 'شهادة الزكاة فيه ما زالت للشركة القديمة: اربط الشركة الجديدة قبل تشغيل الإرسال'))
     if (-not $coHas.ContainsKey('other_id')) { Warn (T 'This TreeSoft version has no place for the CRN (companys.other_id), so it is not saved.' 'لا يوجد في هذه النسخة مكان للسجل التجاري (companys.other_id) فلن يُحفظ.') }
     $twin = @(SqlRows ('SELECT comp_id FROM dbo.companys WHERE LTRIM(RTRIM(tax_no)) = ' + (N $co.x)) $mst | ForEach-Object { ([string]$_.comp_id).Trim() })
     if ($twin.Count -gt 0) { Warn ((T 'Another company already has this tax ID - is it right?' 'شركة أخرى لها نفس الرقم الضريبي - هل هو صحيح؟') + ' ' + ($twin -join ', ')) }
@@ -1036,15 +1040,12 @@ try {
         $en = $co.n; if (($coLen['comp_ename'] -gt 0) -and ($en.Length -gt $coLen['comp_ename'])) { $en = $en.Substring(0, $coLen['comp_ename']) }
         $cs = @{ comp_id = (N $comp); comp_name = (N $co.n); comp_ename = (N $en); tax_no = (N $co.x); other_id = (N $co.c); cmp_schem = "N'CRN'" }
         foreach ($k in $coZero) { $cs[$k] = '0' }
+        foreach ($k in @($coStart.Keys)) { $cs[$k] = 'CASE WHEN LTRIM(RTRIM(ISNULL(' + $k + ", N''))) = N'' THEN " + (N $coStart[$k]) + ' ELSE ' + $k + ' END' }
         $into = @(); $sel = @()
-        foreach ($r in (SqlRows "SELECT name, is_nullable AS nu, default_object_id AS df FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.companys') AND is_identity = 0 AND is_computed = 0 AND system_type_id <> 189 ORDER BY column_id" $mst)) {
+        foreach ($r in (SqlRows "SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.companys') AND is_identity = 0 AND is_computed = 0 AND system_type_id <> 189 ORDER BY column_id" $mst)) {
             $k = ([string]$r.name).ToLower()
             if ($cs.ContainsKey($k)) { $e = $cs[$k] }
-            elseif (($coFresh -contains $k) -or $k.StartsWith('z_')) {
-                # left out = what a company added in TreeSoft starts with
-                if ([bool]$r.nu -or ([int]$r.df -ne 0)) { continue }
-                $e = "N''"
-            } else { $e = Q ([string]$r.name) }
+            else { $e = Q ([string]$r.name) }
             $into += Q ([string]$r.name); $sel += $e
         }
         [void](Sql ('INSERT INTO dbo.companys (' + ($into -join ', ') + ') SELECT ' + ($sel -join ', ') + ' FROM dbo.companys WHERE comp_id = ' + (N $srcComp)) $mst)
@@ -1054,6 +1055,7 @@ try {
         $w = 'comp_id = ' + (N $comp) + ' AND comp_name = ' + (N $co.n) + ' AND tax_no = ' + (N $co.x)
         if ($coHas.ContainsKey('other_id')) { $w += ' AND other_id = ' + (N $co.c) }
         foreach ($k in $coZero) { if ($coHas.ContainsKey($k)) { $w += ' AND ' + $k + ' = 0' } }
+        foreach ($k in @('comp_guid', 'guid_day', 'guid_dt', 'min_start', 'min_lastlgin')) { if ($coHas.ContainsKey($k)) { $w += ' AND LTRIM(RTRIM(' + $k + ")) <> N''" } }
         if ([int](SqlVal ('SELECT COUNT(*) FROM dbo.companys WHERE ' + $w) $mst) -ne 1) { Stop-Bad (T 'Safety check: the new company is not right.' 'فحص الأمان: بيانات الشركة الجديدة غير صحيحة.') }
         Info ('    ' + $nowName + '   CRN ' + $co.c + '   VAT ' + $co.x)
     }
@@ -1209,6 +1211,6 @@ try {
 } catch { }
 
 Good ((T 'Done. The new year is ready' 'تم. السنة الجديدة جاهزة') + ':  ' + $nowName + '  -  ' + $year + '   ' + $new)
-if ($newCo) { Info (T 'New company: open it in TreeSoft, correct its address, phone, logo and branch names, activate it, then link it with ZATCA.' 'شركة جديدة: افتحها في تري سوفت وصحح العنوان والهاتف والشعار وأسماء الفروع ثم فعّلها ثم اربطها مع هيئة الزكاة.') }
+if ($newCo) { Info (T 'New company: open it in TreeSoft, correct its address, phone, logo and branch names, then link it with ZATCA (new certificate) before you turn the sending on.' 'شركة جديدة: افتحها في تري سوفت وصحح العنوان والهاتف والشعار وأسماء الفروع ثم اربطها مع هيئة الزكاة (شهادة جديدة) قبل تشغيل الإرسال.') }
 Info (T 'Open TreeSoft, choose the new year and check a few balances. Do not run TreeSoft''s own "transfer balances" on top of this.' 'افتح تري سوفت واختر السنة الجديدة وراجع بعض الأرصدة. لا تشغل "نقل الأرصدة" من تري سوفت فوق ذلك.')
 #@EOF
